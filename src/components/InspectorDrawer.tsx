@@ -235,6 +235,7 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
             <option value="">Inherit ({factory.defaultProvider})</option>
             <option value="gemini">Gemini</option>
             <option value="claude">Claude</option>
+            <option value="openai_compat">OpenAI-Compat / Ollama</option>
           </select>
         </label>
         <label className="flex flex-col gap-1 text-xs">

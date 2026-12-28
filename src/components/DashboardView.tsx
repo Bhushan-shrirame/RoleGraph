@@ -30,6 +30,12 @@ import {
 import { GeminiAdapter } from '../llm/geminiAdapter';
 import { ClaudeAdapter } from '../llm/claudeAdapter';
 import {
+  getOpenAICompatBaseUrl,
+  OpenAICompatAdapter,
+  setOpenAICompatBaseUrl,
+} from '../llm/openaiCompatAdapter';
+import { BLUEPRINT_PRESETS } from '../data/blueprints';
+import {
   exportFactoryBundle,
   importFactoryBundle,
   type RoleGraphExportBundle,
@@ -40,6 +46,7 @@ interface DashboardViewProps {
   activeFactory: Factory;
   onSelectFactory: (id: string) => void;
   onCreateFactory: () => void;
+  onCreateFromBlueprint: (factory: Factory) => void;
   onDuplicateFactory: (factory: Factory) => void;
   onDeleteFactory: (id: string) => void;
   onImportedFactory: (factory: Factory) => void;
@@ -57,6 +64,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   activeFactory,
   onSelectFactory,
   onCreateFactory,
+  onCreateFromBlueprint,
   onDuplicateFactory,
   onDeleteFactory,
   onImportedFactory,
@@ -71,12 +79,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [tab, setTab] = useState<'factories' | 'connections'>(initialTab);
   const [geminiInput, setGeminiInput] = useState(getSessionKey('gemini') ?? '');
   const [claudeInput, setClaudeInput] = useState(getSessionKey('claude') ?? '');
+  const [openaiBaseUrl, setOpenaiBaseUrl] = useState(getOpenAICompatBaseUrl());
+  const [openaiKeyInput, setOpenaiKeyInput] = useState(getSessionKey('openai_compat') ?? '');
+  const [openaiStatus, setOpenaiStatus] = useState<{ ok?: boolean; msg?: string; loading?: boolean }>({});
   const [showGemini, setShowGemini] = useState(false);
   const [showClaude, setShowClaude] = useState(false);
+  const [compareRunA, setCompareRunA] = useState<string>(runs[0]?.id ?? '');
+  const [compareRunB, setCompareRunB] = useState<string>(runs[1]?.id ?? '');
   const [testStatus, setTestStatus] = useState<
-    Record<KeyProvider, { ok?: boolean; msg?: string; loading?: boolean }>
+    Record<'gemini' | 'claude', { ok?: boolean; msg?: string; loading?: boolean }>
   >({ gemini: {}, claude: {} });
-  const [fetchedModels, setFetchedModels] = useState<Record<KeyProvider, ModelInfo[]>>({
+  const [fetchedModels, setFetchedModels] = useState<Record<'gemini' | 'claude', ModelInfo[]>>({
     gemini: [],
     claude: [],
   });
@@ -104,7 +117,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     setTestStatus((prev) => ({ ...prev, [provider]: {} }));
   };
 
-  const handleTestConnection = async (provider: KeyProvider) => {
+  const handleTestConnection = async (provider: 'gemini' | 'claude') => {
     const key = (provider === 'gemini' ? geminiInput : claudeInput).trim() || getSessionKey(provider);
     if (!key) {
       setTestStatus((prev) => ({
@@ -387,6 +400,90 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
             </div>
           </div>
+
+          <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4 flex flex-col gap-3">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+              Blueprint Marketplace
+            </h3>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+              {BLUEPRINT_PRESETS.map((bp) => (
+                <div
+                  key={bp.id}
+                  className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-3 flex flex-col gap-2"
+                >
+                  <div className="text-xs font-semibold text-zinc-100">{bp.name}</div>
+                  <p className="text-[11px] text-zinc-400 flex-1">{bp.description}</p>
+                  <button
+                    type="button"
+                    onClick={() => onCreateFromBlueprint(bp.create())}
+                    className="mt-1 px-2.5 py-1 rounded bg-zinc-800 hover:bg-indigo-600 text-zinc-200 hover:text-white text-[11px] font-medium transition-colors"
+                  >
+                    Create Factory
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {runs.length >= 2 && (
+            <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4 flex flex-col gap-3">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                Run-to-Run Diff & A/B Benchmark Comparison
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <select
+                  value={compareRunA}
+                  onChange={(e) => setCompareRunA(e.target.value)}
+                  className="bg-zinc-950 border border-zinc-800 rounded-md px-2.5 py-1.5 text-zinc-200"
+                >
+                  {runs.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      Run A: {r.projectIdea.slice(0, 32)} ({r.mode})
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={compareRunB}
+                  onChange={(e) => setCompareRunB(e.target.value)}
+                  className="bg-zinc-950 border border-zinc-800 rounded-md px-2.5 py-1.5 text-zinc-200"
+                >
+                  {runs.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      Run B: {r.projectIdea.slice(0, 32)} ({r.mode})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {(() => {
+                const runA = runs.find((r) => r.id === compareRunA) ?? runs[0];
+                const runB = runs.find((r) => r.id === compareRunB) ?? runs[1];
+                const rejA = Object.values(runA.retryCounts).reduce((a, b) => a + b, 0);
+                const rejB = Object.values(runB.retryCounts).reduce((a, b) => a + b, 0);
+                return (
+                  <div className="grid grid-cols-3 gap-2 text-xs bg-zinc-950 border border-zinc-800 rounded-lg p-3 font-mono">
+                    <div className="text-zinc-500">Metric</div>
+                    <div className="text-indigo-300">Run A ({runA.mode})</div>
+                    <div className="text-emerald-300">Run B ({runB.mode})</div>
+                    <div className="text-zinc-400">Status</div>
+                    <div>{runA.status}</div>
+                    <div>{runB.status}</div>
+                    <div className="text-zinc-400">Tokens</div>
+                    <div>{(runA.totalTokensIn + runA.totalTokensOut).toLocaleString()}</div>
+                    <div>{(runB.totalTokensIn + runB.totalTokensOut).toLocaleString()}</div>
+                    <div className="text-zinc-400">Est. Cost</div>
+                    <div>~${runA.totalCostUsd.toFixed(4)}</div>
+                    <div>~${runB.totalCostUsd.toFixed(4)}</div>
+                    <div className="text-zinc-400">Model Calls</div>
+                    <div>{runA.totalModelCalls}</div>
+                    <div>{runB.totalModelCalls}</div>
+                    <div className="text-zinc-400">Rejections</div>
+                    <div>{rejA}</div>
+                    <div>{rejB}</div>
+                  </div>
+                );
+              })()}
+            </div>
+          )}
         </div>
       ) : (
         <div className="flex flex-col gap-6">
@@ -399,7 +496,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            {(['gemini', 'claude'] as KeyProvider[]).map((provider) => {
+            {(['gemini', 'claude'] as const).map((provider) => {
               const isGemini = provider === 'gemini';
               const value = isGemini ? geminiInput : claudeInput;
               const setValue = isGemini ? setGeminiInput : setClaudeInput;
@@ -528,6 +625,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 >
                   <option value="gemini">Google Gemini</option>
                   <option value="claude">Anthropic Claude</option>
+                  <option value="openai_compat">OpenAI-Compatible / Local Ollama</option>
                 </select>
               </label>
               <label className="flex flex-col gap-1">
@@ -541,6 +639,81 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   className="bg-zinc-950 border border-zinc-800 rounded-md px-2.5 py-1.5 text-zinc-100 font-mono"
                 />
               </label>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-4 flex flex-col gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-zinc-100">
+                OpenAI-Compatible / Local Ollama Endpoint
+              </h3>
+              <p className="text-[11px] text-zinc-400">
+                Connect to local Ollama (http://localhost:11434/v1), LM Studio, or OpenRouter.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <input
+                type="url"
+                value={openaiBaseUrl}
+                onChange={(e) => setOpenaiBaseUrl(e.target.value)}
+                placeholder="http://localhost:11434/v1"
+                className="bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 font-mono text-zinc-100"
+              />
+              <input
+                type="password"
+                value={openaiKeyInput}
+                onChange={(e) => setOpenaiKeyInput(e.target.value)}
+                placeholder="Optional Bearer API key"
+                className="bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 font-mono text-zinc-100"
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenAICompatBaseUrl(openaiBaseUrl);
+                  setSessionKey('openai_compat', openaiKeyInput);
+                  onKeysChanged();
+                  setOpenaiStatus({ msg: 'Saved endpoint configuration.' });
+                }}
+                className="px-3 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium"
+              >
+                Save Endpoint
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  setOpenAICompatBaseUrl(openaiBaseUrl);
+                  setOpenaiStatus({ loading: true });
+                  const adapter = new OpenAICompatAdapter(
+                    openaiBaseUrl,
+                    openaiKeyInput.trim() || undefined
+                  );
+                  const res = await adapter.testConnection();
+                  setOpenaiStatus({
+                    ok: res.ok,
+                    msg: res.ok
+                      ? `Connected ✓ (${res.latencyMs}ms, ${res.modelsCount ?? 0} models)`
+                      : res.error,
+                  });
+                }}
+                className="px-3 py-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs"
+              >
+                {openaiStatus.loading ? 'Testing...' : 'Test Connection'}
+              </button>
+              {openaiStatus.msg && (
+                <span
+                  className={`text-xs ${
+                    openaiStatus.ok === false
+                      ? 'text-rose-400'
+                      : openaiStatus.ok
+                        ? 'text-emerald-400'
+                        : 'text-zinc-400'
+                  }`}
+                >
+                  {openaiStatus.msg}
+                </span>
+              )}
             </div>
           </div>
 

@@ -3,7 +3,8 @@ import { createDefaultFactory } from '../../data/defaultBlueprint';
 import { validateFactoryGraph } from '../graphValidator';
 import { checkWritePermission } from '../permissions';
 import { parseStructuredVerdict } from '../verdictParser';
-import { createInitialRunState, FactoryOrchestrator } from '../orchestrator';
+import { createInitialRunState, FactoryOrchestrator, prepareReplayFromNode } from '../orchestrator';
+import { BLUEPRINT_PRESETS } from '../../data/blueprints';
 import { VirtualWorkspaceRuntime } from '../../runtime/workspaceRuntime';
 import { DemoAdapter } from '../../llm/demoAdapter';
 import { DEFAULT_PRICING_TABLE } from '../../llm/pricing';
@@ -243,5 +244,34 @@ describe('Orchestrator Engine', () => {
     expect(state.status).toBe('completed');
     expect(await runtime.readFile('reports/release.md')).toContain('Release Summary');
     expect(await runtime.readFile('tests/todoStore.test.ts')).toContain('todoStore');
+    expect(state.nodeSnapshots?.sde?.length).toBeGreaterThan(0);
+  });
+
+  it('validates all Blueprint Marketplace presets including Parallel SDEs', () => {
+    for (const preset of BLUEPRINT_PRESETS) {
+      const factory = preset.create();
+      const res = validateFactoryGraph(factory);
+      expect(res.valid).toBe(true);
+    }
+  });
+
+  it('supports time-travel replay from a specific Node snapshot', async () => {
+    const factory = createDefaultFactory();
+    const runtime = new VirtualWorkspaceRuntime();
+    const demo = new DemoAdapter();
+    const initial = createInitialRunState(factory, 'Build TaskFlow', 'demo');
+    const orch = new FactoryOrchestrator(initial, runtime, () => demo, DEFAULT_PRICING_TABLE);
+
+    let state = await orch.run();
+    state = await orch.resolveCeoGate('approve');
+    state = await orch.resolveCeoGate('approve');
+    expect(state.status).toBe('completed');
+
+    const { nextState, restoredFiles } = prepareReplayFromNode(state, 'qa');
+    expect(nextState.status).toBe('paused');
+    expect(nextState.completedNodeIds).not.toContain('qa');
+    expect(nextState.completedNodeIds).not.toContain('docs');
+    expect(nextState.completedNodeIds).toContain('reviewer');
+    expect(restoredFiles.length).toBeGreaterThan(0);
   });
 });

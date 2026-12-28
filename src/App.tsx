@@ -24,15 +24,20 @@ import {
 } from './storage/runLock';
 import { getSessionKey } from './llm/keyVault';
 import { loadPricingTable, savePricingTable } from './llm/pricing';
-import { GeminiAdapter } from './llm/geminiAdapter';
+import { GeminiAdapter, runGeminiGroundedSearch } from './llm/geminiAdapter';
 import { ClaudeAdapter } from './llm/claudeAdapter';
 import { DemoAdapter } from './llm/demoAdapter';
+import { getOpenAICompatBaseUrl, OpenAICompatAdapter } from './llm/openaiCompatAdapter';
 import {
   VirtualWorkspaceRuntime,
   WebContainerWorkspaceRuntime,
   type WorkspaceRuntime,
 } from './runtime/workspaceRuntime';
-import { createInitialRunState, FactoryOrchestrator } from './engine/orchestrator';
+import {
+  createInitialRunState,
+  FactoryOrchestrator,
+  prepareReplayFromNode,
+} from './engine/orchestrator';
 import { TopBar, type AppView } from './components/TopBar';
 import { FactoryCanvas } from './components/FactoryCanvas';
 import { InspectorDrawer } from './components/InspectorDrawer';
@@ -68,8 +73,11 @@ export function App() {
   const [keyVersion, setKeyVersion] = useState(0);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [lockedByOtherTab, setLockedByOtherTab] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [terminalOutput, setTerminalOutput] = useState<string>('');
 
   const orchestratorRef = useRef<FactoryOrchestrator | null>(null);
+  const runtimeRef = useRef<WorkspaceRuntime | null>(null);
 
   // Initial load from IndexedDB
   useEffect(() => {
@@ -190,13 +198,20 @@ export function App() {
       };
 
       let runtime: WorkspaceRuntime;
+      const onTerminalChunk = (chunk: string) => {
+        setTerminalOutput((prev) => prev + chunk);
+      };
       if (runState.mode === 'live' && typeof window !== 'undefined' && window.crossOriginIsolated) {
-        const wcRuntime = new WebContainerWorkspaceRuntime(seedArtifacts, onFileSaved);
+        const wcRuntime = new WebContainerWorkspaceRuntime(seedArtifacts, onFileSaved, {
+          onServerReady: (_port, url) => setPreviewUrl(url),
+          onTerminalChunk,
+        });
         await wcRuntime.init();
         runtime = wcRuntime;
       } else {
-        runtime = new VirtualWorkspaceRuntime(seedArtifacts, onFileSaved);
+        runtime = new VirtualWorkspaceRuntime(seedArtifacts, onFileSaved, onTerminalChunk);
       }
+      runtimeRef.current = runtime;
 
       for (const art of seedArtifacts) {
         await saveArtifact(runState.id, art);
@@ -206,10 +221,22 @@ export function App() {
       const demoAdapter = new DemoAdapter();
       const resolveAdapter = (provider: ProviderId) => {
         if (provider === 'demo') return demoAdapter;
+        if (provider === 'openai_compat') {
+          return new OpenAICompatAdapter(
+            getOpenAICompatBaseUrl(),
+            getSessionKey('openai_compat')
+          );
+        }
         const key = getSessionKey(provider);
         if (!key) return null;
         return provider === 'gemini' ? new GeminiAdapter(key) : new ClaudeAdapter(key);
       };
+
+      const geminiKey = getSessionKey('gemini');
+      const webSearchFn =
+        runState.mode === 'live' && geminiKey
+          ? (q: string) => runGeminiGroundedSearch(geminiKey, q)
+          : undefined;
 
       setStreamBuffer({});
       const orch = new FactoryOrchestrator(runState, runtime, resolveAdapter, pricing, {
@@ -234,6 +261,7 @@ export function App() {
             [nodeId]: (prev[nodeId] ?? '') + chunk,
           }));
         },
+        webSearchFn,
       });
 
       orchestratorRef.current = orch;
@@ -256,7 +284,7 @@ export function App() {
         neededProviders.add(n.provider ?? activeFactory.defaultProvider);
       }
       for (const p of neededProviders) {
-        if (p !== 'demo' && !getSessionKey(p)) {
+        if (p !== 'demo' && p !== 'openai_compat' && !getSessionKey(p)) {
           setShowOnboarding(true);
           return;
         }
@@ -285,6 +313,58 @@ export function App() {
     setLogs([]);
     setArtifacts([]);
     setStreamBuffer({});
+    setPreviewUrl(null);
+    setTerminalOutput('');
+  };
+
+  const handleReplayFromNode = async (nodeId: string) => {
+    if (!activeRun) return;
+    const { nextState, restoredFiles } = prepareReplayFromNode(activeRun, nodeId);
+    await saveRun(nextState);
+    setActiveRun(nextState);
+    await launchOrchestrator(nextState, restoredFiles);
+  };
+
+  const handleSaveArtifactInline = async (path: string, content: string) => {
+    if (!activeRun) return;
+    const prev = artifacts.find((a) => a.path === path)?.content;
+    const updated: ArtifactFile = {
+      path,
+      content,
+      previousContent: prev,
+      updatedAt: Date.now(),
+      updatedByNodeId: 'ceo',
+    };
+    await saveArtifact(activeRun.id, updated);
+    if (runtimeRef.current) {
+      await runtimeRef.current.writeFile(path, content, 'ceo');
+    }
+    setArtifacts(await getArtifactsForRun(activeRun.id));
+  };
+
+  const handleAddAnnotation = async (path: string, line: number, comment: string) => {
+    if (!activeRun) return;
+    const note = `[CEO Annotation on ${path}:${line}]: ${comment}`;
+    const nextRun: RunState = {
+      ...activeRun,
+      ceoGuidance: {
+        ...activeRun.ceoGuidance,
+        sde: [activeRun.ceoGuidance.sde, note].filter(Boolean).join('\n'),
+      },
+    };
+    await saveRun(nextRun);
+    setActiveRun(nextRun);
+  };
+
+  const handleRunTerminalCommand = async (cmd: string) => {
+    if (!runtimeRef.current) {
+      const rt = new VirtualWorkspaceRuntime(artifacts, undefined, (c) =>
+        setTerminalOutput((p) => p + c)
+      );
+      await rt.runCommand(cmd, activeFactory?.limits.commandTimeoutMs ?? 30000);
+      return;
+    }
+    await runtimeRef.current.runCommand(cmd, activeFactory?.limits.commandTimeoutMs ?? 30000);
   };
 
   if (!activeFactory) {
@@ -366,10 +446,19 @@ export function App() {
             activeRun={activeRun}
             logs={logs}
             streamBuffer={streamBuffer}
+            onReplayFromNode={handleReplayFromNode}
           />
         )}
 
-        {activeView === 'explorer' && <WorkspaceExplorerView artifacts={artifacts} />}
+        {activeView === 'explorer' && (
+          <WorkspaceExplorerView
+            artifacts={artifacts}
+            previewUrl={previewUrl}
+            terminalOutput={terminalOutput}
+            onRunCommand={handleRunTerminalCommand}
+            onAddAnnotation={handleAddAnnotation}
+          />
+        )}
 
         {activeView === 'dashboard' && (
           <DashboardView
@@ -381,6 +470,12 @@ export function App() {
               await saveFactory(f);
               setFactories((prev) => [f, ...prev]);
               setActiveFactoryId(f.id);
+            }}
+            onCreateFromBlueprint={async (bpFactory) => {
+              await saveFactory(bpFactory);
+              setFactories((prev) => [bpFactory, ...prev]);
+              setActiveFactoryId(bpFactory.id);
+              setActiveView('canvas');
             }}
             onDuplicateFactory={async (orig) => {
               const dup: Factory = {
@@ -436,6 +531,8 @@ export function App() {
 
       <CeoInteractionModal
         interaction={activeRun?.pendingInteraction ?? null}
+        artifacts={artifacts}
+        onSaveArtifact={handleSaveArtifactInline}
         onApproveGate={() => void orchestratorRef.current?.resolveCeoGate('approve')}
         onRejectGate={(c) => void orchestratorRef.current?.resolveCeoGate('reject', c)}
         onResolveEscalation={(a, g) =>

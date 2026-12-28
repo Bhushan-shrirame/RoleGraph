@@ -17,7 +17,7 @@ export type ToolName =
   | 'test_runner'
   | 'diff_viewer';
 
-export type ProviderId = 'gemini' | 'claude' | 'demo';
+export type ProviderId = 'gemini' | 'claude' | 'openai_compat' | 'demo';
 
 export type NodeRoleCategory =
   | 'researcher'

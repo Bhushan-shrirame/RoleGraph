@@ -11,19 +11,24 @@ export interface WorkspaceRuntime {
   writeFile(path: string, content: string, nodeId?: string): Promise<void>;
   listFiles(): Promise<string[]>;
   getArtifacts(): ArtifactFile[];
+  replaceAllFiles(files: ArtifactFile[]): Promise<void>;
   runCommand(command: string, timeoutMs: number): Promise<CommandResult>;
   isWebContainerActive(): boolean;
+  getPreviewUrl?(): string | null;
 }
 
 export class VirtualWorkspaceRuntime implements WorkspaceRuntime {
   private files = new Map<string, ArtifactFile>();
   private onFileSaved?: (artifact: ArtifactFile) => Promise<void> | void;
+  private onTerminalChunk?: (chunk: string) => void;
 
   constructor(
     initialFiles: ArtifactFile[] = [],
-    onFileSaved?: (artifact: ArtifactFile) => Promise<void> | void
+    onFileSaved?: (artifact: ArtifactFile) => Promise<void> | void,
+    onTerminalChunk?: (chunk: string) => void
   ) {
     this.onFileSaved = onFileSaved;
+    this.onTerminalChunk = onTerminalChunk;
     for (const f of initialFiles) {
       this.files.set(normalizePath(f.path), { ...f, path: normalizePath(f.path) });
     }
@@ -56,21 +61,33 @@ export class VirtualWorkspaceRuntime implements WorkspaceRuntime {
     return Array.from(this.files.values()).sort((a, b) => a.path.localeCompare(b.path));
   }
 
+  async replaceAllFiles(files: ArtifactFile[]): Promise<void> {
+    this.files.clear();
+    for (const f of files) {
+      this.files.set(normalizePath(f.path), { ...f, path: normalizePath(f.path) });
+    }
+  }
+
   async runCommand(command: string, _timeoutMs: number): Promise<CommandResult> {
     // Simulated command runner for Demo Mode & headless tests
     const cmd = command.trim();
     const hasPackageJson = this.files.has('package.json');
     if (!hasPackageJson && (cmd.includes('npm') || cmd.includes('vitest') || cmd.includes('tsc'))) {
-      return { exitCode: 1, output: 'Error: package.json not found in workspace.' };
+      const msg = 'Error: package.json not found in workspace.';
+      this.onTerminalChunk?.(`$ ${cmd}\n${msg}\n`);
+      return { exitCode: 1, output: msg };
     }
-    return {
-      exitCode: 0,
-      output: `[VirtualRuntime] Executed "${cmd}" — exit code 0 (all checks passed).`,
-    };
+    const out = `[VirtualRuntime] Executed "${cmd}" — exit code 0 (all checks passed).`;
+    this.onTerminalChunk?.(`$ ${cmd}\n${out}\n`);
+    return { exitCode: 0, output: out };
   }
 
   isWebContainerActive(): boolean {
     return false;
+  }
+
+  getPreviewUrl(): string | null {
+    return null;
   }
 }
 
@@ -89,12 +106,21 @@ export class WebContainerWorkspaceRuntime implements WorkspaceRuntime {
   private wc: WebContainerInstance | null = null;
   private virtual: VirtualWorkspaceRuntime;
   private booted = false;
+  private previewUrl: string | null = null;
+  private onServerReady?: (port: number, url: string) => void;
+  private onTerminalChunk?: (chunk: string) => void;
 
   constructor(
     initialFiles: ArtifactFile[] = [],
-    onFileSaved?: (artifact: ArtifactFile) => Promise<void> | void
+    onFileSaved?: (artifact: ArtifactFile) => Promise<void> | void,
+    options?: {
+      onServerReady?: (port: number, url: string) => void;
+      onTerminalChunk?: (chunk: string) => void;
+    }
   ) {
-    this.virtual = new VirtualWorkspaceRuntime(initialFiles, onFileSaved);
+    this.onServerReady = options?.onServerReady;
+    this.onTerminalChunk = options?.onTerminalChunk;
+    this.virtual = new VirtualWorkspaceRuntime(initialFiles, onFileSaved, options?.onTerminalChunk);
   }
 
   async init(): Promise<boolean> {
@@ -104,6 +130,10 @@ export class WebContainerWorkspaceRuntime implements WorkspaceRuntime {
     try {
       this.wc = await getOrBootWebContainer();
       this.booted = true;
+      this.wc.on('server-ready', (port, url) => {
+        this.previewUrl = url;
+        this.onServerReady?.(port, url);
+      });
       // Sync initial files into WebContainer
       for (const art of this.virtual.getArtifacts()) {
         await this.ensureDirAndWrite(art.path, art.content);
@@ -153,14 +183,26 @@ export class WebContainerWorkspaceRuntime implements WorkspaceRuntime {
     return this.virtual.getArtifacts();
   }
 
+  async replaceAllFiles(files: ArtifactFile[]): Promise<void> {
+    await this.virtual.replaceAllFiles(files);
+    if (this.wc && this.booted) {
+      for (const art of files) {
+        await this.ensureDirAndWrite(art.path, art.content);
+      }
+    }
+  }
+
   async runCommand(command: string, timeoutMs: number): Promise<CommandResult> {
     if (!this.wc || !this.booted) {
+      const msg = 'WebContainer is not active (requires Cross-Origin Isolation COOP/COEP headers).';
+      this.onTerminalChunk?.(`$ ${command}\n${msg}\n`);
       return {
         exitCode: 1,
-        output: 'WebContainer is not active (requires Cross-Origin Isolation COOP/COEP headers).',
+        output: msg,
       };
     }
 
+    this.onTerminalChunk?.(`$ ${command}\n`);
     const parts = command.trim().split(/\s+/);
     const bin = parts[0];
     const args = parts.slice(1);
@@ -173,6 +215,7 @@ export class WebContainerWorkspaceRuntime implements WorkspaceRuntime {
         const { done, value } = await reader.read();
         if (done) break;
         output += value;
+        this.onTerminalChunk?.(value);
       }
     })();
 
@@ -196,5 +239,9 @@ export class WebContainerWorkspaceRuntime implements WorkspaceRuntime {
 
   isWebContainerActive(): boolean {
     return this.booted;
+  }
+
+  getPreviewUrl(): string | null {
+    return this.previewUrl;
   }
 }

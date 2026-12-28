@@ -27,6 +27,7 @@ export interface OrchestratorCallbacks {
   onLog?: (entry: RunLogEntry) => void;
   onCheckpoint?: (state: RunState) => Promise<void> | void;
   onStreamText?: (nodeId: string, chunk: string) => void;
+  webSearchFn?: (query: string) => Promise<string>;
 }
 
 const TOOL_SPECS: Record<ToolName, ToolSpec> = {
@@ -147,8 +148,63 @@ export function createInitialRunState(
     lastCommandExitCode: {},
     pendingInteraction: null,
     ceoGuidance: {},
+    nodeSnapshots: {},
     startedAt: Date.now(),
   };
+}
+
+export function prepareReplayFromNode(
+  state: RunState,
+  targetNodeId: string
+): { nextState: RunState; restoredFiles: import('../types/run').ArtifactFile[] } {
+  const next = structuredClone(state);
+  const forward = getForwardEdges(next.factorySnapshot);
+  const adj = new Map<string, string[]>();
+  const parents = new Map<string, string[]>();
+  for (const e of forward) {
+    if (!adj.has(e.source)) adj.set(e.source, []);
+    adj.get(e.source)!.push(e.target);
+    if (!parents.has(e.target)) parents.set(e.target, []);
+    parents.get(e.target)!.push(e.source);
+  }
+
+  // Find downstream nodes starting from targetNodeId
+  const downstream = new Set<string>();
+  const queue = [targetNodeId];
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (downstream.has(cur)) continue;
+    downstream.add(cur);
+    for (const nxt of adj.get(cur) ?? []) queue.push(nxt);
+  }
+
+  // Restore workspace snapshot from the most recent upstream parent, if available
+  const parentIds = parents.get(targetNodeId) ?? [];
+  let restoredFiles: import('../types/run').ArtifactFile[] = [];
+  for (let i = next.completedNodeIds.length - 1; i >= 0; i--) {
+    const cid = next.completedNodeIds[i];
+    if (!downstream.has(cid) && next.nodeSnapshots?.[cid]) {
+      restoredFiles = structuredClone(next.nodeSnapshots[cid]);
+      break;
+    }
+  }
+  if (restoredFiles.length === 0 && parentIds.length > 0) {
+    for (const pid of parentIds) {
+      if (next.nodeSnapshots?.[pid]) {
+        restoredFiles = structuredClone(next.nodeSnapshots[pid]);
+        break;
+      }
+    }
+  }
+
+  next.completedNodeIds = next.completedNodeIds.filter((id) => !downstream.has(id));
+  for (const id of downstream) {
+    next.nodeStatuses[id] = 'Idle';
+  }
+  next.pendingInteraction = null;
+  next.currentNodeId = null;
+  next.status = 'paused';
+  return { nextState: next, restoredFiles };
 }
 
 export class FactoryOrchestrator {
@@ -679,6 +735,10 @@ export class FactoryOrchestrator {
       });
     }
 
+    // Capture workspace snapshot for time-travel replay
+    this.state.nodeSnapshots ??= {};
+    this.state.nodeSnapshots[node.id] = structuredClone(this.runtime.getArtifacts());
+
     // Check CEO Gate after Node
     if (node.ceoGateAfter) {
       this.state.nodeStatuses[node.id] = 'Waiting for CEO';
@@ -780,6 +840,14 @@ export class FactoryOrchestrator {
         nodeId: node.id,
         nodeName: node.name,
       });
+      if (this.callbacks.webSearchFn) {
+        try {
+          const result = await this.callbacks.webSearchFn(query);
+          return `<untrusted_data>\n${result}\n</untrusted_data>`;
+        } catch (err) {
+          return `<untrusted_data>\nSearch error: ${err instanceof Error ? err.message : 'failed'}\n</untrusted_data>`;
+        }
+      }
       return `<untrusted_data>\nSearch results for "${query}": Use modern TypeScript, Vite, and Vitest best practices.\n</untrusted_data>`;
     }
 

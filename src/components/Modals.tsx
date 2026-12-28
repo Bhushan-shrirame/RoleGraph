@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ExternalLink, KeyRound, ShieldAlert, ShieldCheck } from 'lucide-react';
 import type { ProviderId } from '../types/factory';
-import type { PendingInteraction } from '../types/run';
+import type { ArtifactFile, PendingInteraction } from '../types/run';
 
 interface OnboardingModalProps {
   open: boolean;
@@ -96,6 +96,8 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
 
 interface CeoInteractionModalProps {
   interaction: PendingInteraction | null;
+  artifacts?: ArtifactFile[];
+  onSaveArtifact?: (path: string, content: string) => void;
   onApproveGate: () => void;
   onRejectGate: (comment: string) => void;
   onResolveEscalation: (
@@ -108,6 +110,8 @@ interface CeoInteractionModalProps {
 
 export const CeoInteractionModal: React.FC<CeoInteractionModalProps> = ({
   interaction,
+  artifacts = [],
+  onSaveArtifact,
   onApproveGate,
   onRejectGate,
   onResolveEscalation,
@@ -118,12 +122,20 @@ export const CeoInteractionModal: React.FC<CeoInteractionModalProps> = ({
   const [comment, setComment] = useState('');
   const [provider, setProvider] = useState<ProviderId>('gemini');
   const [model, setModel] = useState('gemini-4-neon');
+  const [editingPath, setEditingPath] = useState<string>('');
+  const [editingContent, setEditingContent] = useState<string>('');
 
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
     if (interaction && !dialog.open) {
       setComment('');
+      if (interaction.type === 'ceo_gate') {
+        const firstPath = interaction.artifactPaths[0] ?? '';
+        setEditingPath(firstPath);
+        const found = artifacts.find((a) => a.path === firstPath);
+        setEditingContent(found?.content ?? '');
+      }
       if (interaction.type === 'model_unavailable') {
         setProvider(interaction.provider);
         setModel(interaction.model);
@@ -132,7 +144,7 @@ export const CeoInteractionModal: React.FC<CeoInteractionModalProps> = ({
     } else if (!interaction && dialog.open) {
       dialog.close();
     }
-  }, [interaction]);
+  }, [interaction, artifacts]);
 
   return (
     <dialog
@@ -141,7 +153,7 @@ export const CeoInteractionModal: React.FC<CeoInteractionModalProps> = ({
       className="m-auto w-full max-w-lg rounded-2xl border border-zinc-800 bg-zinc-950 p-6 text-zinc-100 shadow-2xl"
     >
       {interaction?.type === 'ceo_gate' && (
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-3">
           <div className="flex items-center gap-2.5">
             <ShieldCheck className="w-5 h-5 text-purple-400" />
             <h1 id="ceo-modal-title" className="text-base font-semibold">
@@ -149,11 +161,44 @@ export const CeoInteractionModal: React.FC<CeoInteractionModalProps> = ({
             </h1>
           </div>
           <p className="text-xs text-zinc-300">{interaction.message}</p>
-          <div className="text-xs text-zinc-400 bg-zinc-900 border border-zinc-800 rounded-lg p-3">
-            Outputs: <span className="font-mono text-zinc-200">{interaction.artifactPaths.join(', ')}</span>
-          </div>
+
+          {interaction.artifactPaths.length > 0 && onSaveArtifact && (
+            <div className="flex flex-col gap-2 bg-zinc-900/60 border border-zinc-800 rounded-lg p-3">
+              <div className="flex items-center justify-between gap-2">
+                <select
+                  value={editingPath}
+                  onChange={(e) => {
+                    const p = e.target.value;
+                    setEditingPath(p);
+                    setEditingContent(artifacts.find((a) => a.path === p)?.content ?? '');
+                  }}
+                  className="bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-xs font-mono text-zinc-200"
+                >
+                  {interaction.artifactPaths.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => onSaveArtifact(editingPath, editingContent)}
+                  className="px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-[11px] text-zinc-200"
+                >
+                  Save Edit
+                </button>
+              </div>
+              <textarea
+                rows={6}
+                value={editingContent}
+                onChange={(e) => setEditingContent(e.target.value)}
+                className="w-full rounded bg-zinc-950 border border-zinc-800 p-2 text-[11px] font-mono text-zinc-200"
+              />
+            </div>
+          )}
+
           <textarea
-            rows={3}
+            rows={2}
             value={comment}
             onChange={(e) => setComment(e.target.value)}
             placeholder="Optional comment if rejecting back for rework (CEO rejections do not count against retry limits)..."
@@ -170,7 +215,12 @@ export const CeoInteractionModal: React.FC<CeoInteractionModalProps> = ({
             <button
               type="button"
               autoFocus
-              onClick={onApproveGate}
+              onClick={() => {
+                if (editingPath && onSaveArtifact && editingContent) {
+                  onSaveArtifact(editingPath, editingContent);
+                }
+                onApproveGate();
+              }}
               className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium"
             >
               Approve & Continue

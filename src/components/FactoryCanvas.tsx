@@ -17,6 +17,7 @@ import {
 import { AlertTriangle, Plus, ShieldCheck } from 'lucide-react';
 import type { EdgeConfig, Factory, NodeConfig, NodeStatus } from '../types/factory';
 import { getAllRejectionEdges, validateFactoryGraph } from '../engine/graphValidator';
+import { ROLE_TEMPLATES } from '../data/blueprints';
 
 interface FactoryNodeData extends Record<string, unknown> {
   node: NodeConfig;
@@ -211,25 +212,32 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
     onUpdateFactory({ ...factory, edges: [...factory.edges, newEdge] });
   };
 
-  const handleAddNode = () => {
+  const handleAddNode = (templateId?: string) => {
     const idx = factory.nodes.length + 1;
-    const newNode: NodeConfig = {
-      id: `node-${Date.now().toString(36)}`,
-      name: `Custom Node ${idx}`,
-      roleTitle: 'Specialist Engineer',
-      category: 'custom',
-      avatar: `N${idx}`,
-      color: '#2dd4bf',
-      systemPrompt: 'You are a specialist AI employee in the software factory.',
-      tools: ['file_read', 'file_write'],
-      inputs: ['docs/architecture.md'],
-      outputs: [`src/module-${idx}.ts`],
-      allowedWritePaths: [`src/module-${idx}.ts`],
-      reportsTo: 'CEO',
-      maxRetries: 3,
-      ceoGateAfter: false,
-      position: { x: 240 + (idx % 4) * 260, y: 360 },
-    };
+    const tpl = ROLE_TEMPLATES.find((t) => t.id === templateId);
+    const newNode: NodeConfig = tpl
+      ? {
+          ...structuredClone(tpl.node),
+          id: `${tpl.id}-${Date.now().toString(36)}`,
+          position: { x: 240 + (idx % 4) * 260, y: 360 },
+        }
+      : {
+          id: `node-${Date.now().toString(36)}`,
+          name: `Custom Node ${idx}`,
+          roleTitle: 'Specialist Engineer',
+          category: 'custom',
+          avatar: `N${idx}`,
+          color: '#2dd4bf',
+          systemPrompt: 'You are a specialist AI employee in the software factory.',
+          tools: ['file_read', 'file_write'],
+          inputs: ['docs/architecture.md'],
+          outputs: [`src/module-${idx}.ts`],
+          allowedWritePaths: [`src/module-${idx}.ts`],
+          reportsTo: 'CEO',
+          maxRetries: 3,
+          ceoGateAfter: false,
+          position: { x: 240 + (idx % 4) * 260, y: 360 },
+        };
     onUpdateFactory({ ...factory, nodes: [...factory.nodes, newNode] });
     onSelectNode(newNode.id);
   };
@@ -239,12 +247,28 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
       <div className="absolute top-3 left-3 z-10 flex items-center gap-2">
         <button
           type="button"
-          onClick={handleAddNode}
+          onClick={() => handleAddNode()}
           className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium shadow-md transition-colors"
         >
           <Plus className="w-3.5 h-3.5" />
           Add Node
         </button>
+
+        <select
+          aria-label="Add Node from Role Template"
+          value=""
+          onChange={(e) => {
+            if (e.target.value) handleAddNode(e.target.value);
+          }}
+          className="px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 text-zinc-200 text-xs shadow-md"
+        >
+          <option value="">+ Role Template...</option>
+          {ROLE_TEMPLATES.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.label}
+            </option>
+          ))}
+        </select>
 
         {!validation.valid && (
           <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-rose-950/90 border border-rose-500/40 text-rose-200 text-xs max-w-md">

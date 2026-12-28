@@ -128,6 +128,7 @@ export async function unlockEncryptedKeys(
     >;
     if (parsed.gemini) sessionKeys.gemini = parsed.gemini;
     if (parsed.claude) sessionKeys.claude = parsed.claude;
+    if (parsed.openai_compat) sessionKeys.openai_compat = parsed.openai_compat;
     return { ...sessionKeys };
   } catch {
     throw new Error('Incorrect passphrase or corrupted key data.');

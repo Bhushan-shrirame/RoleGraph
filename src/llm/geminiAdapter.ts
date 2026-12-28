@@ -248,3 +248,29 @@ export class GeminiAdapter implements LLMProviderAdapter {
     yield { type: 'done', finishReason: 'stop' };
   }
 }
+
+export async function runGeminiGroundedSearch(
+  apiKey: string,
+  query: string,
+  model = 'gemini-4-neon'
+): Promise<string> {
+  const url = `${GEMINI_BASE}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts: [{ text: query }] }],
+      tools: [{ google_search: {} }],
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`Grounded search HTTP ${res.status}`);
+  }
+  const data = (await res.json()) as {
+    candidates?: Array<{
+      content?: { parts?: Array<{ text?: string }> };
+    }>;
+  };
+  const text = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('\n') ?? '';
+  return text || 'No grounded search results returned.';
+}

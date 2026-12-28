@@ -1,11 +1,20 @@
 import React from 'react';
-import { AlertCircle, ArrowRightLeft, CheckCircle2, FileCode2, ShieldCheck, Wrench } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowRightLeft,
+  CheckCircle2,
+  FileCode2,
+  RotateCcw,
+  ShieldCheck,
+  Wrench,
+} from 'lucide-react';
 import type { RunLogEntry, RunState } from '../types/run';
 
 interface ActivityFeedViewProps {
   activeRun: RunState | null;
   logs: RunLogEntry[];
   streamBuffer: Record<string, string>;
+  onReplayFromNode?: (nodeId: string) => void;
 }
 
 const LEVEL_ICON: Record<RunLogEntry['level'], React.ReactNode> = {
@@ -22,6 +31,7 @@ export const ActivityFeedView: React.FC<ActivityFeedViewProps> = ({
   activeRun,
   logs,
   streamBuffer,
+  onReplayFromNode,
 }) => {
   const currentStream = activeRun?.currentNodeId ? streamBuffer[activeRun.currentNodeId] : '';
 
@@ -99,6 +109,21 @@ export const ActivityFeedView: React.FC<ActivityFeedViewProps> = ({
                     {entry.costUsd !== undefined && entry.costUsd > 0 && (
                       <span className="text-emerald-400">~${entry.costUsd.toFixed(4)}</span>
                     )}
+                    {entry.level === 'handoff' &&
+                      entry.nodeId &&
+                      onReplayFromNode &&
+                      activeRun &&
+                      activeRun.status !== 'running' && (
+                        <button
+                          type="button"
+                          onClick={() => onReplayFromNode(entry.nodeId!)}
+                          className="flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[10px]"
+                          title="Time-travel replay from this Node"
+                        >
+                          <RotateCcw className="w-2.5 h-2.5" />
+                          Replay
+                        </button>
+                      )}
                     <span>{new Date(entry.timestamp).toLocaleTimeString()}</span>
                   </div>
                 </div>

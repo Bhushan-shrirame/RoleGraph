@@ -112,6 +112,7 @@ export interface RunState {
   lastCommandExitCode: Record<string, number>;
   pendingInteraction: PendingInteraction | null;
   ceoGuidance: Record<string, string>;
+  nodeSnapshots?: Record<string, ArtifactFile[]>;
   startedAt: number;
   endedAt?: number;
 }
