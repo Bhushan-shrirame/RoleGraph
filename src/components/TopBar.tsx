@@ -23,6 +23,7 @@ interface TopBarProps {
   activeRun: RunState | null;
   geminiConnected: boolean;
   claudeConnected: boolean;
+  openaiConnected: boolean;
   onOpenConnections: () => void;
 }
 
@@ -36,6 +37,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   activeRun,
   geminiConnected,
   claudeConnected,
+  openaiConnected,
   onOpenConnections,
 }) => {
   const navItems: Array<{ id: AppView; label: string; icon: React.ReactNode }> = [
@@ -126,10 +128,14 @@ export const TopBar: React.FC<TopBarProps> = ({
           <span className="flex items-center gap-1.5">
             <span
               className={`w-2 h-2 rounded-full ${
-                geminiConnected || claudeConnected ? 'bg-emerald-400' : 'bg-zinc-500'
+                geminiConnected || claudeConnected || openaiConnected
+                  ? 'bg-emerald-400'
+                  : 'bg-zinc-500'
               }`}
             />
-            {geminiConnected || claudeConnected ? 'AI Connected' : 'Connect Keys'}
+            {geminiConnected || claudeConnected || openaiConnected
+              ? 'AI Connected'
+              : 'Connect Keys'}
           </span>
         </button>
       </div>

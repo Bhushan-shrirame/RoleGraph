@@ -1,7 +1,17 @@
-import React from 'react';
-import { Trash2, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Eye, EyeOff, KeyRound, Trash2, X } from 'lucide-react';
 import type { Factory, NodeConfig, NodeRoleCategory, ProviderId, ToolName } from '../types/factory';
-import { SUGGESTED_CLAUDE_MODELS, SUGGESTED_GEMINI_MODELS } from '../llm/pricing';
+import {
+  SUGGESTED_CLAUDE_MODELS,
+  SUGGESTED_GEMINI_MODELS,
+  SUGGESTED_OPENAI_MODELS,
+} from '../llm/pricing';
+import {
+  getNodeSessionKey,
+  maskApiKey,
+  removeNodeSessionKey,
+  setNodeSessionKey,
+} from '../llm/keyVault';
 
 interface InspectorDrawerProps {
   factory: Factory;
@@ -9,6 +19,7 @@ interface InspectorDrawerProps {
   onClose: () => void;
   onUpdateNode: (updated: NodeConfig) => void;
   onDeleteNode: (nodeId: string) => void;
+  onKeysChanged?: () => void;
 }
 
 const ALL_TOOLS: Array<{ id: ToolName; label: string }> = [
@@ -37,13 +48,31 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
   onClose,
   onUpdateNode,
   onDeleteNode,
+  onKeysChanged,
 }) => {
+  const [nodeKeyInput, setNodeKeyInput] = useState('');
+  const [showNodeKey, setShowNodeKey] = useState(false);
+  const [nodeKeySavedMsg, setNodeKeySavedMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (node) {
+      setNodeKeyInput(getNodeSessionKey(node.id) ?? '');
+      setShowNodeKey(false);
+      setNodeKeySavedMsg(null);
+    }
+  }, [node?.id]);
+
   if (!node) return null;
 
   const otherNodes = factory.nodes.filter((n) => n.id !== node.id);
   const effectiveProvider = node.provider ?? factory.defaultProvider;
   const modelSuggestions =
-    effectiveProvider === 'claude' ? SUGGESTED_CLAUDE_MODELS : SUGGESTED_GEMINI_MODELS;
+    effectiveProvider === 'claude'
+      ? SUGGESTED_CLAUDE_MODELS
+      : effectiveProvider === 'openai'
+        ? SUGGESTED_OPENAI_MODELS
+        : SUGGESTED_GEMINI_MODELS;
+  const existingNodeKey = getNodeSessionKey(node.id);
 
   const toggleTool = (tool: ToolName) => {
     const has = node.tools.includes(tool);
@@ -235,6 +264,7 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
             <option value="">Inherit ({factory.defaultProvider})</option>
             <option value="gemini">Gemini</option>
             <option value="claude">Claude</option>
+            <option value="openai">OpenAI</option>
             <option value="openai_compat">OpenAI-Compat / Ollama</option>
           </select>
         </label>
@@ -256,6 +286,70 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
             ))}
           </datalist>
         </label>
+      </div>
+
+      <div className="rounded-lg border border-zinc-800 bg-zinc-900/40 p-3 flex flex-col gap-2 text-xs">
+        <div className="flex items-center justify-between">
+          <span className="text-zinc-300 font-medium flex items-center gap-1.5">
+            <KeyRound className="w-3.5 h-3.5 text-indigo-400" />
+            Optional Node API Key
+          </span>
+          {existingNodeKey && (
+            <span className="text-[10px] font-mono text-emerald-400">
+              {maskApiKey(existingNodeKey)}
+            </span>
+          )}
+        </div>
+        <p className="text-[11px] text-zinc-500">
+          Leave blank to use the global {effectiveProvider} key. Kept in session memory (never exported).
+        </p>
+        <div className="relative">
+          <input
+            type={showNodeKey ? 'text' : 'password'}
+            value={nodeKeyInput}
+            onChange={(e) => setNodeKeyInput(e.target.value)}
+            placeholder={`Optional ${effectiveProvider} key for ${node.name}...`}
+            className="w-full bg-zinc-950 border border-zinc-800 rounded-md px-2.5 py-1.5 pr-8 font-mono text-[11px] text-zinc-100"
+          />
+          <button
+            type="button"
+            onClick={() => setShowNodeKey(!showNodeKey)}
+            aria-label={showNodeKey ? 'Hide node key' : 'Show node key'}
+            className="absolute right-2 top-1.5 text-zinc-400 hover:text-zinc-200"
+          >
+            {showNodeKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+          </button>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setNodeSessionKey(node.id, nodeKeyInput);
+              onKeysChanged?.();
+              setNodeKeySavedMsg(nodeKeyInput.trim() ? 'Node key saved.' : 'Cleared.');
+            }}
+            className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-medium"
+          >
+            Save Key
+          </button>
+          {existingNodeKey && (
+            <button
+              type="button"
+              onClick={() => {
+                removeNodeSessionKey(node.id);
+                setNodeKeyInput('');
+                onKeysChanged?.();
+                setNodeKeySavedMsg('Node key removed (using global key).');
+              }}
+              className="px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-[11px]"
+            >
+              Clear
+            </button>
+          )}
+          {nodeKeySavedMsg && (
+            <span className="text-[11px] text-emerald-400 ml-auto">{nodeKeySavedMsg}</span>
+          )}
+        </div>
       </div>
 
       <div className="grid grid-cols-2 gap-3">

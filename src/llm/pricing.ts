@@ -15,6 +15,13 @@ export const SUGGESTED_CLAUDE_MODELS: ModelInfo[] = [
   { id: 'claude-haiku-5-5', displayName: 'Claude Haiku 5.5', provider: 'claude' },
 ];
 
+export const SUGGESTED_OPENAI_MODELS: ModelInfo[] = [
+  { id: 'gpt-5', displayName: 'GPT-5', provider: 'openai' },
+  { id: 'gpt-5-mini', displayName: 'GPT-5 Mini', provider: 'openai' },
+  { id: 'o4-mini', displayName: 'o4-mini (Reasoning)', provider: 'openai' },
+  { id: 'gpt-4.1', displayName: 'GPT-4.1', provider: 'openai' },
+];
+
 export const DEFAULT_PRICING_TABLE: ModelPricing[] = [
   { modelId: 'gemini-4-carbon', provider: 'gemini', inputPer1MUsd: 2.5, outputPer1MUsd: 10.0 },
   { modelId: 'gemini-4-neon', provider: 'gemini', inputPer1MUsd: 0.35, outputPer1MUsd: 1.4 },
@@ -24,6 +31,10 @@ export const DEFAULT_PRICING_TABLE: ModelPricing[] = [
   { modelId: 'claude-opus-5-6', provider: 'claude', inputPer1MUsd: 15.0, outputPer1MUsd: 75.0 },
   { modelId: 'claude-sonnet-5-6', provider: 'claude', inputPer1MUsd: 3.0, outputPer1MUsd: 15.0 },
   { modelId: 'claude-haiku-5-5', provider: 'claude', inputPer1MUsd: 0.8, outputPer1MUsd: 4.0 },
+  { modelId: 'gpt-5', provider: 'openai', inputPer1MUsd: 2.5, outputPer1MUsd: 10.0 },
+  { modelId: 'gpt-5-mini', provider: 'openai', inputPer1MUsd: 0.3, outputPer1MUsd: 1.2 },
+  { modelId: 'o4-mini', provider: 'openai', inputPer1MUsd: 1.1, outputPer1MUsd: 4.4 },
+  { modelId: 'gpt-4.1', provider: 'openai', inputPer1MUsd: 2.0, outputPer1MUsd: 8.0 },
   { modelId: 'demo-simulator-v1', provider: 'demo', inputPer1MUsd: 0, outputPer1MUsd: 0 },
 ];
 

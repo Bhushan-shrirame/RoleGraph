@@ -25,10 +25,10 @@ import {
   saveKeysEncrypted,
   setSessionKey,
   unlockEncryptedKeys,
-  type KeyProvider,
 } from '../llm/keyVault';
 import { GeminiAdapter } from '../llm/geminiAdapter';
 import { ClaudeAdapter } from '../llm/claudeAdapter';
+import { OpenAIAdapter } from '../llm/openaiAdapter';
 import {
   getOpenAICompatBaseUrl,
   OpenAICompatAdapter,
@@ -79,19 +79,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [tab, setTab] = useState<'factories' | 'connections'>(initialTab);
   const [geminiInput, setGeminiInput] = useState(getSessionKey('gemini') ?? '');
   const [claudeInput, setClaudeInput] = useState(getSessionKey('claude') ?? '');
+  const [openaiInput, setOpenaiInput] = useState(getSessionKey('openai') ?? '');
   const [openaiBaseUrl, setOpenaiBaseUrl] = useState(getOpenAICompatBaseUrl());
   const [openaiKeyInput, setOpenaiKeyInput] = useState(getSessionKey('openai_compat') ?? '');
   const [openaiStatus, setOpenaiStatus] = useState<{ ok?: boolean; msg?: string; loading?: boolean }>({});
   const [showGemini, setShowGemini] = useState(false);
   const [showClaude, setShowClaude] = useState(false);
+  const [showOpenai, setShowOpenai] = useState(false);
   const [compareRunA, setCompareRunA] = useState<string>(runs[0]?.id ?? '');
   const [compareRunB, setCompareRunB] = useState<string>(runs[1]?.id ?? '');
   const [testStatus, setTestStatus] = useState<
-    Record<'gemini' | 'claude', { ok?: boolean; msg?: string; loading?: boolean }>
-  >({ gemini: {}, claude: {} });
-  const [fetchedModels, setFetchedModels] = useState<Record<'gemini' | 'claude', ModelInfo[]>>({
+    Record<'gemini' | 'claude' | 'openai', { ok?: boolean; msg?: string; loading?: boolean }>
+  >({ gemini: {}, claude: {}, openai: {} });
+  const [fetchedModels, setFetchedModels] = useState<Record<'gemini' | 'claude' | 'openai', ModelInfo[]>>({
     gemini: [],
     claude: [],
+    openai: [],
   });
 
   const [passphrase, setPassphrase] = useState('');
@@ -99,8 +102,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [hasSavedVault, setHasSavedVault] = useState(hasEncryptedSavedKeys());
   const [importStatus, setImportStatus] = useState<string | null>(null);
 
-  const handleSaveKey = (provider: KeyProvider) => {
-    const val = provider === 'gemini' ? geminiInput : claudeInput;
+  const handleSaveKey = (provider: 'gemini' | 'claude' | 'openai') => {
+    const val =
+      provider === 'gemini' ? geminiInput : provider === 'claude' ? claudeInput : openaiInput;
     setSessionKey(provider, val);
     onKeysChanged();
     setTestStatus((prev) => ({
@@ -109,16 +113,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     }));
   };
 
-  const handleRemoveKey = (provider: KeyProvider) => {
+  const handleRemoveKey = (provider: 'gemini' | 'claude' | 'openai') => {
     removeSessionKey(provider);
     if (provider === 'gemini') setGeminiInput('');
-    else setClaudeInput('');
+    else if (provider === 'claude') setClaudeInput('');
+    else setOpenaiInput('');
     onKeysChanged();
     setTestStatus((prev) => ({ ...prev, [provider]: {} }));
   };
 
-  const handleTestConnection = async (provider: 'gemini' | 'claude') => {
-    const key = (provider === 'gemini' ? geminiInput : claudeInput).trim() || getSessionKey(provider);
+  const handleTestConnection = async (provider: 'gemini' | 'claude' | 'openai') => {
+    const raw =
+      provider === 'gemini' ? geminiInput : provider === 'claude' ? claudeInput : openaiInput;
+    const key = raw.trim() || getSessionKey(provider);
     if (!key) {
       setTestStatus((prev) => ({
         ...prev,
@@ -130,7 +137,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     onKeysChanged();
     setTestStatus((prev) => ({ ...prev, [provider]: { loading: true } }));
 
-    const adapter = provider === 'gemini' ? new GeminiAdapter(key) : new ClaudeAdapter(key);
+    const adapter =
+      provider === 'gemini'
+        ? new GeminiAdapter(key)
+        : provider === 'claude'
+          ? new ClaudeAdapter(key)
+          : new OpenAIAdapter(key);
     const res = await adapter.testConnection();
     if (res.ok) {
       setTestStatus((prev) => ({
@@ -169,6 +181,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       const unlocked = await unlockEncryptedKeys(passphrase);
       if (unlocked.gemini) setGeminiInput(unlocked.gemini);
       if (unlocked.claude) setClaudeInput(unlocked.claude);
+      if (unlocked.openai) setOpenaiInput(unlocked.openai);
       setPassphrase('');
       onKeysChanged();
       setVaultMsg('Keys unlocked into session memory.');
@@ -495,13 +508,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             WebContainer.
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            {(['gemini', 'claude'] as const).map((provider) => {
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            {(['gemini', 'claude', 'openai'] as const).map((provider) => {
               const isGemini = provider === 'gemini';
-              const value = isGemini ? geminiInput : claudeInput;
-              const setValue = isGemini ? setGeminiInput : setClaudeInput;
-              const show = isGemini ? showGemini : showClaude;
-              const setShow = isGemini ? setShowGemini : setShowClaude;
+              const isClaude = provider === 'claude';
+              const value = isGemini ? geminiInput : isClaude ? claudeInput : openaiInput;
+              const setValue = isGemini
+                ? setGeminiInput
+                : isClaude
+                  ? setClaudeInput
+                  : setOpenaiInput;
+              const show = isGemini ? showGemini : isClaude ? showClaude : showOpenai;
+              const setShow = isGemini ? setShowGemini : isClaude ? setShowClaude : setShowOpenai;
               const status = testStatus[provider];
               const savedSession = getSessionKey(provider);
 
@@ -513,12 +531,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <div className="flex items-center justify-between">
                     <div>
                       <h3 className="text-sm font-semibold text-zinc-100">
-                        {isGemini ? 'Google Gemini' : 'Anthropic Claude'}
+                        {isGemini ? 'Google Gemini' : isClaude ? 'Anthropic Claude' : 'OpenAI'}
                       </h3>
                       <p className="text-[11px] text-zinc-400">
                         {isGemini
                           ? 'Google AI Studio API key'
-                          : 'Anthropic Console key (direct browser access)'}
+                          : isClaude
+                            ? 'Anthropic Console key (direct browser access)'
+                            : 'OpenAI Platform API key'}
                       </p>
                     </div>
                     {savedSession && (
@@ -534,7 +554,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         type={show ? 'text' : 'password'}
                         value={value}
                         onChange={(e) => setValue(e.target.value)}
-                        placeholder={isGemini ? 'AIza...' : 'sk-ant-...'}
+                        placeholder={isGemini ? 'AIza...' : isClaude ? 'sk-ant-...' : 'sk-...'}
                         className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 pr-9 text-xs font-mono text-zinc-100"
                       />
                       <button
@@ -625,6 +645,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 >
                   <option value="gemini">Google Gemini</option>
                   <option value="claude">Anthropic Claude</option>
+                  <option value="openai">OpenAI</option>
                   <option value="openai_compat">OpenAI-Compatible / Local Ollama</option>
                 </select>
               </label>

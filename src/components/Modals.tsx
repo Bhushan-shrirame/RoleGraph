@@ -71,6 +71,15 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
           <span>Get an Anthropic Claude API Key (Anthropic Console)</span>
           <ExternalLink className="w-3.5 h-3.5 text-zinc-400" />
         </a>
+        <a
+          href="https://platform.openai.com/api-keys"
+          target="_blank"
+          rel="noreferrer"
+          className="flex items-center justify-between p-3 rounded-lg border border-zinc-800 bg-zinc-900/60 hover:bg-zinc-900 text-zinc-200"
+        >
+          <span>Get an OpenAI API Key (OpenAI Platform)</span>
+          <ExternalLink className="w-3.5 h-3.5 text-zinc-400" />
+        </a>
       </div>
 
       <div className="flex items-center justify-end gap-2">
@@ -326,6 +335,8 @@ export const CeoInteractionModal: React.FC<CeoInteractionModalProps> = ({
             >
               <option value="gemini">Gemini</option>
               <option value="claude">Claude</option>
+              <option value="openai">OpenAI</option>
+              <option value="openai_compat">OpenAI-Compat</option>
               <option value="demo">Demo</option>
             </select>
             <input

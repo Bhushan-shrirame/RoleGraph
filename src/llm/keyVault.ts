@@ -4,14 +4,20 @@ export type KeyProvider = Exclude<ProviderId, 'demo'>;
 
 const ENCRYPTED_STORAGE_KEY = 'rolegraph:encryptedKeys';
 
-// In-memory session-only key store (never written to logs, exports, or WebContainer)
+// In-memory session-only key stores (never written to logs, exports, or WebContainer)
 const sessionKeys: Partial<Record<KeyProvider, string>> = {};
+const nodeSessionKeys: Record<string, string> = {};
 
 interface EncryptedPayload {
   v: 1;
   salt: string;
   iv: string;
   ciphertext: string;
+}
+
+interface VaultData {
+  providers: Partial<Record<KeyProvider, string>>;
+  nodes: Record<string, string>;
 }
 
 function toBase64(buf: ArrayBuffer | Uint8Array): string {
@@ -72,6 +78,23 @@ export function removeSessionKey(provider: KeyProvider): void {
   delete sessionKeys[provider];
 }
 
+export function setNodeSessionKey(nodeId: string, key: string): void {
+  const trimmed = key.trim();
+  if (trimmed) {
+    nodeSessionKeys[nodeId] = trimmed;
+  } else {
+    delete nodeSessionKeys[nodeId];
+  }
+}
+
+export function getNodeSessionKey(nodeId: string): string | undefined {
+  return nodeSessionKeys[nodeId];
+}
+
+export function removeNodeSessionKey(nodeId: string): void {
+  delete nodeSessionKeys[nodeId];
+}
+
 export function hasEncryptedSavedKeys(): boolean {
   try {
     return Boolean(localStorage.getItem(ENCRYPTED_STORAGE_KEY));
@@ -97,7 +120,11 @@ export async function saveKeysEncrypted(passphrase: string): Promise<void> {
   crypto.getRandomValues(salt);
   crypto.getRandomValues(iv);
   const aesKey = await deriveAesKey(passphrase, salt);
-  const plaintext = new TextEncoder().encode(JSON.stringify(sessionKeys));
+  const vaultData: VaultData = {
+    providers: { ...sessionKeys },
+    nodes: { ...nodeSessionKeys },
+  };
+  const plaintext = new TextEncoder().encode(JSON.stringify(vaultData));
   const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, aesKey, plaintext);
   const payload: EncryptedPayload = {
     v: 1,
@@ -123,12 +150,27 @@ export async function unlockEncryptedKeys(
 
   try {
     const decrypted = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, aesKey, ciphertext);
-    const parsed = JSON.parse(new TextDecoder().decode(decrypted)) as Partial<
-      Record<KeyProvider, string>
-    >;
-    if (parsed.gemini) sessionKeys.gemini = parsed.gemini;
-    if (parsed.claude) sessionKeys.claude = parsed.claude;
-    if (parsed.openai_compat) sessionKeys.openai_compat = parsed.openai_compat;
+    const parsed = JSON.parse(new TextDecoder().decode(decrypted)) as
+      | VaultData
+      | Partial<Record<KeyProvider, string>>;
+
+    if ('providers' in parsed && parsed.providers) {
+      for (const [k, v] of Object.entries(parsed.providers)) {
+        if (v) sessionKeys[k as KeyProvider] = v;
+      }
+      if (parsed.nodes) {
+        for (const [nid, v] of Object.entries(parsed.nodes)) {
+          if (v) nodeSessionKeys[nid] = v;
+        }
+      }
+    } else {
+      const legacy = parsed as Partial<Record<KeyProvider, string>>;
+      if (legacy.gemini) sessionKeys.gemini = legacy.gemini;
+      if (legacy.claude) sessionKeys.claude = legacy.claude;
+      if (legacy.openai) sessionKeys.openai = legacy.openai;
+      if (legacy.openai_compat) sessionKeys.openai_compat = legacy.openai_compat;
+    }
+
     return { ...sessionKeys };
   } catch {
     throw new Error('Incorrect passphrase or corrupted key data.');

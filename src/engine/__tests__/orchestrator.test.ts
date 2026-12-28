@@ -5,6 +5,7 @@ import { checkWritePermission } from '../permissions';
 import { parseStructuredVerdict } from '../verdictParser';
 import { createInitialRunState, FactoryOrchestrator, prepareReplayFromNode } from '../orchestrator';
 import { BLUEPRINT_PRESETS } from '../../data/blueprints';
+import { getNodeSessionKey, removeNodeSessionKey, setNodeSessionKey } from '../../llm/keyVault';
 import { VirtualWorkspaceRuntime } from '../../runtime/workspaceRuntime';
 import { DemoAdapter } from '../../llm/demoAdapter';
 import { DEFAULT_PRICING_TABLE } from '../../llm/pricing';
@@ -273,5 +274,42 @@ describe('Orchestrator Engine', () => {
     expect(nextState.completedNodeIds).not.toContain('docs');
     expect(nextState.completedNodeIds).toContain('reviewer');
     expect(restoredFiles.length).toBeGreaterThan(0);
+  });
+
+  it('passes nodeId to adapter resolver and supports optional per-node API keys', async () => {
+    setNodeSessionKey('sde', 'sk-node-custom-123');
+    expect(getNodeSessionKey('sde')).toBe('sk-node-custom-123');
+    expect(getNodeSessionKey('reviewer')).toBeUndefined();
+
+    const factory = createTwoNodeFactory();
+    factory.nodes[0].provider = 'openai';
+    factory.nodes[0].model = 'gpt-5-mini';
+
+    const seenNodeIds: string[] = [];
+    const runtime = new VirtualWorkspaceRuntime();
+    const adapter = makeMockAdapter((req) => {
+      if (req.system.includes('Reviewer')) {
+        return [{ type: 'text', text: JSON.stringify({ verdict: 'approve', issues: [] }) }, { type: 'done' }];
+      }
+      return [{ type: 'text', text: 'Done' }, { type: 'done' }];
+    });
+
+    const initial = createInitialRunState(factory, 'Test per-node keys', 'live');
+    const orch = new FactoryOrchestrator(
+      initial,
+      runtime,
+      (_provider, _model, nodeId) => {
+        if (nodeId) seenNodeIds.push(nodeId);
+        return adapter;
+      },
+      DEFAULT_PRICING_TABLE
+    );
+
+    const res = await orch.run();
+    expect(res.status).toBe('completed');
+    expect(seenNodeIds).toEqual(['sde', 'reviewer']);
+
+    removeNodeSessionKey('sde');
+    expect(getNodeSessionKey('sde')).toBeUndefined();
   });
 });

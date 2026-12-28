@@ -22,10 +22,11 @@ import {
   renewFactoryRunLock,
   subscribeToLockChanges,
 } from './storage/runLock';
-import { getSessionKey } from './llm/keyVault';
+import { getNodeSessionKey, getSessionKey } from './llm/keyVault';
 import { loadPricingTable, savePricingTable } from './llm/pricing';
 import { GeminiAdapter, runGeminiGroundedSearch } from './llm/geminiAdapter';
 import { ClaudeAdapter } from './llm/claudeAdapter';
+import { OpenAIAdapter } from './llm/openaiAdapter';
 import { DemoAdapter } from './llm/demoAdapter';
 import { getOpenAICompatBaseUrl, OpenAICompatAdapter } from './llm/openaiCompatAdapter';
 import {
@@ -154,6 +155,7 @@ export function App() {
 
   const geminiConnected = useMemo(() => Boolean(getSessionKey('gemini')), [keyVersion]);
   const claudeConnected = useMemo(() => Boolean(getSessionKey('claude')), [keyVersion]);
+  const openaiConnected = useMemo(() => Boolean(getSessionKey('openai')), [keyVersion]);
 
   const handleUpdateFactory = useCallback(async (updated: Factory) => {
     const withTime = { ...updated, updatedAt: Date.now() };
@@ -219,17 +221,20 @@ export function App() {
       setArtifacts(await getArtifactsForRun(runState.id));
 
       const demoAdapter = new DemoAdapter();
-      const resolveAdapter = (provider: ProviderId) => {
+      const resolveAdapter = (provider: ProviderId, _model: string, nodeId?: string) => {
         if (provider === 'demo') return demoAdapter;
+        const nodeOverrideKey = nodeId ? getNodeSessionKey(nodeId) : undefined;
         if (provider === 'openai_compat') {
           return new OpenAICompatAdapter(
             getOpenAICompatBaseUrl(),
-            getSessionKey('openai_compat')
+            nodeOverrideKey ?? getSessionKey('openai_compat')
           );
         }
-        const key = getSessionKey(provider);
+        const key = nodeOverrideKey ?? getSessionKey(provider);
         if (!key) return null;
-        return provider === 'gemini' ? new GeminiAdapter(key) : new ClaudeAdapter(key);
+        if (provider === 'gemini') return new GeminiAdapter(key);
+        if (provider === 'claude') return new ClaudeAdapter(key);
+        return new OpenAIAdapter(key);
       };
 
       const geminiKey = getSessionKey('gemini');
@@ -279,12 +284,10 @@ export function App() {
   const handleStartRun = async () => {
     if (!activeFactory) return;
     if (mode === 'live') {
-      const neededProviders = new Set<ProviderId>();
       for (const n of activeFactory.nodes) {
-        neededProviders.add(n.provider ?? activeFactory.defaultProvider);
-      }
-      for (const p of neededProviders) {
-        if (p !== 'demo' && p !== 'openai_compat' && !getSessionKey(p)) {
+        const p = n.provider ?? activeFactory.defaultProvider;
+        const hasNodeKey = Boolean(getNodeSessionKey(n.id));
+        if (p !== 'demo' && p !== 'openai_compat' && !hasNodeKey && !getSessionKey(p)) {
           setShowOnboarding(true);
           return;
         }
@@ -393,6 +396,7 @@ export function App() {
         activeRun={activeRun}
         geminiConnected={geminiConnected}
         claudeConnected={claudeConnected}
+        openaiConnected={openaiConnected}
         onOpenConnections={() => {
           setDashboardTab('connections');
           setActiveView('dashboard');
@@ -417,6 +421,7 @@ export function App() {
               onClose={() => setSelectedNodeId(null)}
               onUpdateNode={handleUpdateNode}
               onDeleteNode={handleDeleteNode}
+              onKeysChanged={() => setKeyVersion((v) => v + 1)}
             />
           </>
         )}

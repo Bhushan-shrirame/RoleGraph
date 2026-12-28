@@ -20,7 +20,11 @@ import { getForwardEdges, validateFactoryGraph } from './graphValidator';
 import { checkWritePermission, normalizePath } from './permissions';
 import { parseStructuredVerdict } from './verdictParser';
 
-export type AdapterResolver = (provider: ProviderId, model: string) => LLMProviderAdapter | null;
+export type AdapterResolver = (
+  provider: ProviderId,
+  model: string,
+  nodeId?: string
+) => LLMProviderAdapter | null;
 
 export interface OrchestratorCallbacks {
   onStateChange?: (state: RunState) => void;
@@ -451,7 +455,7 @@ export class FactoryOrchestrator {
     if (this.abortController.signal.aborted || this.pauseRequested) return 'halted';
 
     const { provider, model } = this.getEffectiveProviderModel(node);
-    const adapter = this.resolveAdapter(provider, model);
+    const adapter = this.resolveAdapter(provider, model, node.id);
     if (!adapter) {
       this.state.status = 'waiting_ceo';
       this.state.nodeStatuses[node.id] = 'Failed';
