@@ -1,0 +1,275 @@
+import React, { useMemo } from 'react';
+import {
+  ReactFlow,
+  Background,
+  Controls,
+  MiniMap,
+  Handle,
+  Position,
+  MarkerType,
+  type Node,
+  type Edge,
+  type NodeProps,
+  type Connection,
+  type NodeChange,
+  type EdgeChange,
+} from '@xyflow/react';
+import { AlertTriangle, Plus, ShieldCheck } from 'lucide-react';
+import type { EdgeConfig, Factory, NodeConfig, NodeStatus } from '../types/factory';
+import { getAllRejectionEdges, validateFactoryGraph } from '../engine/graphValidator';
+
+interface FactoryNodeData extends Record<string, unknown> {
+  node: NodeConfig;
+  status: NodeStatus;
+  effectiveProvider: string;
+  effectiveModel: string;
+  hasError: boolean;
+  selected: boolean;
+}
+
+const STATUS_BADGE: Record<NodeStatus, string> = {
+  Idle: 'bg-zinc-800 text-zinc-400 border-zinc-700',
+  Queued: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
+  Working: 'bg-indigo-500/20 text-indigo-300 border-indigo-400/40 animate-pulse',
+  'Waiting for Review': 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+  'Waiting for CEO': 'bg-purple-500/20 text-purple-300 border-purple-400/40',
+  Rework: 'bg-orange-500/20 text-orange-300 border-orange-400/40',
+  Completed: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+  Failed: 'bg-rose-500/20 text-rose-300 border-rose-500/40',
+  Escalated: 'bg-red-500/20 text-red-300 border-red-500/50',
+};
+
+const FactoryNodeCard: React.FC<NodeProps<Node<FactoryNodeData>>> = ({ data }) => {
+  const { node, status, effectiveProvider, effectiveModel, hasError, selected } = data;
+  return (
+    <div
+      className={`w-60 rounded-xl border bg-zinc-900/95 shadow-lg transition-all ${
+        hasError
+          ? 'border-rose-500 ring-2 ring-rose-500/30'
+          : selected
+            ? 'border-indigo-400 ring-2 ring-indigo-500/25'
+            : 'border-zinc-800 hover:border-zinc-700'
+      }`}
+    >
+      <Handle type="target" position={Position.Left} className="!w-2.5 !h-2.5 !bg-zinc-400 !border-zinc-900" />
+      <div className="p-3">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <div
+              className="w-7 h-7 rounded-lg flex items-center justify-center text-xs font-bold text-zinc-950 shrink-0"
+              style={{ backgroundColor: node.color }}
+            >
+              {node.avatar}
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-zinc-100 truncate">{node.name}</div>
+              <div className="text-[11px] text-zinc-400 truncate">{node.roleTitle}</div>
+            </div>
+          </div>
+          {node.ceoGateAfter && (
+            <span title="CEO Gate after this Node" className="text-purple-400 shrink-0">
+              <ShieldCheck className="w-4 h-4" />
+            </span>
+          )}
+        </div>
+
+        <div className="mt-2.5 flex items-center justify-between gap-2">
+          <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full border ${STATUS_BADGE[status]}`}>
+            {status}
+          </span>
+          <span className="text-[10px] font-mono text-zinc-400 truncate max-w-[115px]">
+            {effectiveProvider}/{effectiveModel}
+          </span>
+        </div>
+      </div>
+      <Handle type="source" position={Position.Right} className="!w-2.5 !h-2.5 !bg-indigo-400 !border-zinc-900" />
+    </div>
+  );
+};
+
+const nodeTypes = { factoryNode: FactoryNodeCard };
+
+interface FactoryCanvasProps {
+  factory: Factory;
+  nodeStatuses: Record<string, NodeStatus>;
+  selectedNodeId: string | null;
+  onSelectNode: (nodeId: string | null) => void;
+  onUpdateFactory: (updated: Factory) => void;
+  mode: 'live' | 'demo';
+  initialFiles: string[];
+}
+
+export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
+  factory,
+  nodeStatuses,
+  selectedNodeId,
+  onSelectNode,
+  onUpdateFactory,
+  mode,
+  initialFiles,
+}) => {
+  const validation = useMemo(
+    () => validateFactoryGraph(factory, initialFiles),
+    [factory, initialFiles]
+  );
+
+  const errorNodeIds = useMemo(() => {
+    const s = new Set<string>();
+    for (const err of validation.errors) {
+      if (err.nodeId) s.add(err.nodeId);
+    }
+    return s;
+  }, [validation]);
+
+  const rfNodes: Node<FactoryNodeData>[] = useMemo(
+    () =>
+      factory.nodes.map((n) => ({
+        id: n.id,
+        type: 'factoryNode',
+        position: n.position,
+        data: {
+          node: n,
+          status: nodeStatuses[n.id] ?? 'Idle',
+          effectiveProvider: mode === 'demo' ? 'demo' : n.provider ?? factory.defaultProvider,
+          effectiveModel: mode === 'demo' ? 'demo-sim' : n.model ?? factory.defaultModel,
+          hasError: errorNodeIds.has(n.id),
+          selected: selectedNodeId === n.id,
+        },
+      })),
+    [factory, nodeStatuses, mode, errorNodeIds, selectedNodeId]
+  );
+
+  const rfEdges: Edge[] = useMemo(() => {
+    const forward = factory.edges
+      .filter((e) => e.kind === 'forward')
+      .map((e) => ({
+        id: e.id,
+        source: e.source,
+        target: e.target,
+        type: 'smoothstep',
+        animated: nodeStatuses[e.source] === 'Working',
+        style: { stroke: '#6366f1', strokeWidth: 2 },
+        markerEnd: { type: MarkerType.ArrowClosed, color: '#6366f1' },
+      }));
+
+    const rejections = getAllRejectionEdges(factory).map((e) => ({
+      id: e.id,
+      source: e.source,
+      target: e.target,
+      type: 'smoothstep',
+      label: 'reject',
+      labelStyle: { fill: '#f59e0b', fontSize: 10 },
+      labelBgStyle: { fill: '#18181b', fillOpacity: 0.9 },
+      style: { stroke: '#f59e0b', strokeWidth: 1.5, strokeDasharray: '5 4' },
+      markerEnd: { type: MarkerType.ArrowClosed, color: '#f59e0b' },
+    }));
+
+    return [...forward, ...rejections];
+  }, [factory, nodeStatuses]);
+
+  const handleNodesChange = (changes: NodeChange[]) => {
+    let changed = false;
+    const nextNodes = factory.nodes.map((n) => ({ ...n }));
+    for (const c of changes) {
+      if (c.type === 'position' && c.position) {
+        const target = nextNodes.find((x) => x.id === c.id);
+        if (target) {
+          target.position = c.position;
+          changed = true;
+        }
+      }
+    }
+    if (changed) {
+      onUpdateFactory({ ...factory, nodes: nextNodes });
+    }
+  };
+
+  const handleEdgesChange = (changes: EdgeChange[]) => {
+    const removedIds = new Set(
+      changes.filter((c) => c.type === 'remove').map((c) => c.id)
+    );
+    if (removedIds.size > 0) {
+      onUpdateFactory({
+        ...factory,
+        edges: factory.edges.filter((e) => !removedIds.has(e.id)),
+      });
+    }
+  };
+
+  const handleConnect = (conn: Connection) => {
+    if (!conn.source || !conn.target || conn.source === conn.target) return;
+    const exists = factory.edges.some(
+      (e) => e.source === conn.source && e.target === conn.target && e.kind === 'forward'
+    );
+    if (exists) return;
+    const newEdge: EdgeConfig = {
+      id: `e-${conn.source}-${conn.target}-${Date.now()}`,
+      source: conn.source,
+      target: conn.target,
+      kind: 'forward',
+    };
+    onUpdateFactory({ ...factory, edges: [...factory.edges, newEdge] });
+  };
+
+  const handleAddNode = () => {
+    const idx = factory.nodes.length + 1;
+    const newNode: NodeConfig = {
+      id: `node-${Date.now().toString(36)}`,
+      name: `Custom Node ${idx}`,
+      roleTitle: 'Specialist Engineer',
+      category: 'custom',
+      avatar: `N${idx}`,
+      color: '#2dd4bf',
+      systemPrompt: 'You are a specialist AI employee in the software factory.',
+      tools: ['file_read', 'file_write'],
+      inputs: ['docs/architecture.md'],
+      outputs: [`src/module-${idx}.ts`],
+      allowedWritePaths: [`src/module-${idx}.ts`],
+      reportsTo: 'CEO',
+      maxRetries: 3,
+      ceoGateAfter: false,
+      position: { x: 240 + (idx % 4) * 260, y: 360 },
+    };
+    onUpdateFactory({ ...factory, nodes: [...factory.nodes, newNode] });
+    onSelectNode(newNode.id);
+  };
+
+  return (
+    <div className="relative flex-1 h-full bg-zinc-950">
+      <div className="absolute top-3 left-3 z-10 flex items-center gap-2">
+        <button
+          type="button"
+          onClick={handleAddNode}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium shadow-md transition-colors"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          Add Node
+        </button>
+
+        {!validation.valid && (
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-rose-950/90 border border-rose-500/40 text-rose-200 text-xs max-w-md">
+            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+            <span className="truncate">{validation.errors[0]?.message}</span>
+          </div>
+        )}
+      </div>
+
+      <ReactFlow
+        nodes={rfNodes}
+        edges={rfEdges}
+        nodeTypes={nodeTypes}
+        onNodesChange={handleNodesChange}
+        onEdgesChange={handleEdgesChange}
+        onConnect={handleConnect}
+        onNodeClick={(_e, node) => onSelectNode(node.id)}
+        onPaneClick={() => onSelectNode(null)}
+        fitView
+        colorMode="dark"
+      >
+        <Background color="#27272a" gap={20} />
+        <Controls />
+        <MiniMap nodeColor={(n) => (n.data as FactoryNodeData).node.color} />
+      </ReactFlow>
+    </div>
+  );
+};

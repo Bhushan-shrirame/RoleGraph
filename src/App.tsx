@@ -1,0 +1,453 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { Factory, NodeConfig, NodeStatus, ProviderId } from './types/factory';
+import type { ModelPricing } from './types/llm';
+import type { ArtifactFile, RunLogEntry, RunState } from './types/run';
+import { createDefaultFactory } from './data/defaultBlueprint';
+import {
+  appendLog,
+  clearArtifactsAndLogsForRun,
+  deleteFactory,
+  getArtifactsForRun,
+  getLogsForRun,
+  listFactories,
+  listRunsForFactory,
+  saveArtifact,
+  saveFactory,
+  saveRun,
+} from './storage/db';
+import {
+  acquireFactoryRunLock,
+  isFactoryLockedByOtherTab,
+  releaseFactoryRunLock,
+  renewFactoryRunLock,
+  subscribeToLockChanges,
+} from './storage/runLock';
+import { getSessionKey } from './llm/keyVault';
+import { loadPricingTable, savePricingTable } from './llm/pricing';
+import { GeminiAdapter } from './llm/geminiAdapter';
+import { ClaudeAdapter } from './llm/claudeAdapter';
+import { DemoAdapter } from './llm/demoAdapter';
+import {
+  VirtualWorkspaceRuntime,
+  WebContainerWorkspaceRuntime,
+  type WorkspaceRuntime,
+} from './runtime/workspaceRuntime';
+import { createInitialRunState, FactoryOrchestrator } from './engine/orchestrator';
+import { TopBar, type AppView } from './components/TopBar';
+import { FactoryCanvas } from './components/FactoryCanvas';
+import { InspectorDrawer } from './components/InspectorDrawer';
+import { ProjectIntakeView } from './components/ProjectIntakeView';
+import { ActivityFeedView } from './components/ActivityFeedView';
+import { WorkspaceExplorerView } from './components/WorkspaceExplorerView';
+import { DashboardView } from './components/DashboardView';
+import { CeoInteractionModal, OnboardingModal } from './components/Modals';
+
+const ACTIVE_FACTORY_KEY = 'rolegraph:activeFactoryId';
+const ONBOARDING_SEEN_KEY = 'rolegraph:onboardingSeen';
+
+export function App() {
+  const [factories, setFactories] = useState<Factory[]>([]);
+  const [activeFactoryId, setActiveFactoryId] = useState<string>('');
+  const [activeView, setActiveView] = useState<AppView>('canvas');
+  const [dashboardTab, setDashboardTab] = useState<'factories' | 'connections'>('factories');
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+
+  const [mode, setMode] = useState<'live' | 'demo'>('demo');
+  const [projectIdea, setProjectIdea] = useState(
+    'Build a clean TypeScript To-Do library ("TaskFlow") with add, toggle, remove, and Vitest unit tests.'
+  );
+  const [initialArtifacts, setInitialArtifacts] = useState<ArtifactFile[]>([]);
+
+  const [runs, setRuns] = useState<RunState[]>([]);
+  const [activeRun, setActiveRun] = useState<RunState | null>(null);
+  const [logs, setLogs] = useState<RunLogEntry[]>([]);
+  const [artifacts, setArtifacts] = useState<ArtifactFile[]>([]);
+  const [streamBuffer, setStreamBuffer] = useState<Record<string, string>>({});
+
+  const [pricing, setPricing] = useState<ModelPricing[]>(() => loadPricingTable());
+  const [keyVersion, setKeyVersion] = useState(0);
+  const [showOnboarding, setShowOnboarding] = useState(false);
+  const [lockedByOtherTab, setLockedByOtherTab] = useState(false);
+
+  const orchestratorRef = useRef<FactoryOrchestrator | null>(null);
+
+  // Initial load from IndexedDB
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
+      let list = await listFactories();
+      if (list.length === 0) {
+        const def = createDefaultFactory();
+        await saveFactory(def);
+        list = [def];
+      }
+      if (!mounted) return;
+      setFactories(list);
+      const savedId = localStorage.getItem(ACTIVE_FACTORY_KEY);
+      const targetId = list.some((f) => f.id === savedId) ? savedId! : list[0].id;
+      setActiveFactoryId(targetId);
+
+      if (!localStorage.getItem(ONBOARDING_SEEN_KEY)) {
+        setShowOnboarding(true);
+        localStorage.setItem(ONBOARDING_SEEN_KEY, '1');
+      }
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const activeFactory = useMemo(
+    () => factories.find((f) => f.id === activeFactoryId) ?? factories[0] ?? null,
+    [factories, activeFactoryId]
+  );
+
+  // Load runs, logs, and artifacts whenever activeFactoryId changes
+  useEffect(() => {
+    if (!activeFactoryId) return;
+    localStorage.setItem(ACTIVE_FACTORY_KEY, activeFactoryId);
+    setLockedByOtherTab(isFactoryLockedByOtherTab(activeFactoryId));
+
+    const unsub = subscribeToLockChanges((fid) => {
+      if (fid === activeFactoryId) {
+        setLockedByOtherTab(isFactoryLockedByOtherTab(activeFactoryId));
+      }
+    });
+
+    (async () => {
+      const factoryRuns = await listRunsForFactory(activeFactoryId);
+      setRuns(factoryRuns);
+      const latest = factoryRuns[0] ?? null;
+      if (latest) {
+        const normalized: RunState =
+          latest.status === 'running' ? { ...latest, status: 'paused' } : latest;
+        if (latest.status === 'running') await saveRun(normalized);
+        setActiveRun(normalized);
+        setLogs(await getLogsForRun(latest.id));
+        setArtifacts(await getArtifactsForRun(latest.id));
+      } else {
+        setActiveRun(null);
+        setLogs([]);
+        setArtifacts([]);
+      }
+    })();
+
+    return unsub;
+  }, [activeFactoryId]);
+
+  // Renew cross-tab lock while running
+  useEffect(() => {
+    if (!activeRun || activeRun.status !== 'running') return;
+    const timer = setInterval(() => {
+      renewFactoryRunLock(activeRun.factoryId, activeRun.id);
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [activeRun]);
+
+  const geminiConnected = useMemo(() => Boolean(getSessionKey('gemini')), [keyVersion]);
+  const claudeConnected = useMemo(() => Boolean(getSessionKey('claude')), [keyVersion]);
+
+  const handleUpdateFactory = useCallback(async (updated: Factory) => {
+    const withTime = { ...updated, updatedAt: Date.now() };
+    setFactories((prev) => prev.map((f) => (f.id === withTime.id ? withTime : f)));
+    await saveFactory(withTime);
+  }, []);
+
+  const handleUpdateNode = useCallback(
+    (updatedNode: NodeConfig) => {
+      if (!activeFactory) return;
+      const nextNodes = activeFactory.nodes.map((n) =>
+        n.id === updatedNode.id ? updatedNode : n
+      );
+      void handleUpdateFactory({ ...activeFactory, nodes: nextNodes });
+    },
+    [activeFactory, handleUpdateFactory]
+  );
+
+  const handleDeleteNode = useCallback(
+    (nodeId: string) => {
+      if (!activeFactory) return;
+      const nextNodes = activeFactory.nodes.filter((n) => n.id !== nodeId);
+      const nextEdges = activeFactory.edges.filter(
+        (e) => e.source !== nodeId && e.target !== nodeId
+      );
+      setSelectedNodeId(null);
+      void handleUpdateFactory({ ...activeFactory, nodes: nextNodes, edges: nextEdges });
+    },
+    [activeFactory, handleUpdateFactory]
+  );
+
+  const launchOrchestrator = useCallback(
+    async (runState: RunState, seedArtifacts: ArtifactFile[]) => {
+      if (!acquireFactoryRunLock(runState.factoryId, runState.id)) {
+        setLockedByOtherTab(true);
+        return;
+      }
+
+      const onFileSaved = async (art: ArtifactFile) => {
+        await saveArtifact(runState.id, art);
+        setArtifacts(await getArtifactsForRun(runState.id));
+      };
+
+      let runtime: WorkspaceRuntime;
+      if (runState.mode === 'live' && typeof window !== 'undefined' && window.crossOriginIsolated) {
+        const wcRuntime = new WebContainerWorkspaceRuntime(seedArtifacts, onFileSaved);
+        await wcRuntime.init();
+        runtime = wcRuntime;
+      } else {
+        runtime = new VirtualWorkspaceRuntime(seedArtifacts, onFileSaved);
+      }
+
+      for (const art of seedArtifacts) {
+        await saveArtifact(runState.id, art);
+      }
+      setArtifacts(await getArtifactsForRun(runState.id));
+
+      const demoAdapter = new DemoAdapter();
+      const resolveAdapter = (provider: ProviderId) => {
+        if (provider === 'demo') return demoAdapter;
+        const key = getSessionKey(provider);
+        if (!key) return null;
+        return provider === 'gemini' ? new GeminiAdapter(key) : new ClaudeAdapter(key);
+      };
+
+      setStreamBuffer({});
+      const orch = new FactoryOrchestrator(runState, runtime, resolveAdapter, pricing, {
+        onStateChange: (next) => {
+          setActiveRun(next);
+          setRuns((prev) => {
+            const idx = prev.findIndex((r) => r.id === next.id);
+            if (idx === -1) return [next, ...prev];
+            return prev.map((r) => (r.id === next.id ? next : r));
+          });
+        },
+        onCheckpoint: async (next) => {
+          await saveRun(next);
+        },
+        onLog: (entry) => {
+          setLogs((prev) => [...prev, entry]);
+          void appendLog(entry);
+        },
+        onStreamText: (nodeId, chunk) => {
+          setStreamBuffer((prev) => ({
+            ...prev,
+            [nodeId]: (prev[nodeId] ?? '') + chunk,
+          }));
+        },
+      });
+
+      orchestratorRef.current = orch;
+      try {
+        await orch.run();
+      } finally {
+        if (orch.getState().status !== 'running') {
+          releaseFactoryRunLock(runState.factoryId);
+        }
+      }
+    },
+    [pricing]
+  );
+
+  const handleStartRun = async () => {
+    if (!activeFactory) return;
+    if (mode === 'live') {
+      const neededProviders = new Set<ProviderId>();
+      for (const n of activeFactory.nodes) {
+        neededProviders.add(n.provider ?? activeFactory.defaultProvider);
+      }
+      for (const p of neededProviders) {
+        if (p !== 'demo' && !getSessionKey(p)) {
+          setShowOnboarding(true);
+          return;
+        }
+      }
+    }
+
+    const newRun = createInitialRunState(activeFactory, projectIdea, mode);
+    await saveRun(newRun);
+    setActiveRun(newRun);
+    setLogs([]);
+    setActiveView('activity');
+    void launchOrchestrator(newRun, initialArtifacts);
+  };
+
+  const handleResumeRun = async () => {
+    if (!activeRun) return;
+    const existingArts = await getArtifactsForRun(activeRun.id);
+    setActiveView('activity');
+    void launchOrchestrator(activeRun, existingArts);
+  };
+
+  const handleResetRun = async () => {
+    if (!activeRun) return;
+    await clearArtifactsAndLogsForRun(activeRun.id);
+    setActiveRun(null);
+    setLogs([]);
+    setArtifacts([]);
+    setStreamBuffer({});
+  };
+
+  if (!activeFactory) {
+    return (
+      <div className="h-screen w-screen bg-zinc-950 text-zinc-400 flex items-center justify-center text-sm">
+        Loading RoleGraph...
+      </div>
+    );
+  }
+
+  const nodeStatuses: Record<string, NodeStatus> = activeRun?.nodeStatuses ?? {};
+  const selectedNode = activeFactory.nodes.find((n) => n.id === selectedNodeId) ?? null;
+
+  return (
+    <div className="h-screen w-screen bg-zinc-950 text-zinc-100 flex flex-col overflow-hidden">
+      <TopBar
+        factories={factories}
+        activeFactory={activeFactory}
+        onSelectFactory={(id) => {
+          setActiveFactoryId(id);
+          setSelectedNodeId(null);
+        }}
+        activeView={activeView}
+        onSelectView={setActiveView}
+        mode={mode}
+        activeRun={activeRun}
+        geminiConnected={geminiConnected}
+        claudeConnected={claudeConnected}
+        onOpenConnections={() => {
+          setDashboardTab('connections');
+          setActiveView('dashboard');
+        }}
+      />
+
+      <div className="flex-1 flex overflow-hidden">
+        {activeView === 'canvas' && (
+          <>
+            <FactoryCanvas
+              factory={activeFactory}
+              nodeStatuses={nodeStatuses}
+              selectedNodeId={selectedNodeId}
+              onSelectNode={setSelectedNodeId}
+              onUpdateFactory={handleUpdateFactory}
+              mode={mode}
+              initialFiles={initialArtifacts.map((a) => a.path)}
+            />
+            <InspectorDrawer
+              factory={activeFactory}
+              node={selectedNode}
+              onClose={() => setSelectedNodeId(null)}
+              onUpdateNode={handleUpdateNode}
+              onDeleteNode={handleDeleteNode}
+            />
+          </>
+        )}
+
+        {activeView === 'intake' && (
+          <ProjectIntakeView
+            factory={activeFactory}
+            onUpdateFactory={handleUpdateFactory}
+            projectIdea={projectIdea}
+            onChangeIdea={setProjectIdea}
+            mode={mode}
+            onChangeMode={setMode}
+            initialArtifacts={initialArtifacts}
+            onSetInitialArtifacts={setInitialArtifacts}
+            activeRun={activeRun}
+            lockedByOtherTab={lockedByOtherTab}
+            onStart={handleStartRun}
+            onPause={() => orchestratorRef.current?.requestPause()}
+            onResume={handleResumeRun}
+            onStop={() => orchestratorRef.current?.requestStop()}
+            onReset={handleResetRun}
+          />
+        )}
+
+        {activeView === 'activity' && (
+          <ActivityFeedView
+            activeRun={activeRun}
+            logs={logs}
+            streamBuffer={streamBuffer}
+          />
+        )}
+
+        {activeView === 'explorer' && <WorkspaceExplorerView artifacts={artifacts} />}
+
+        {activeView === 'dashboard' && (
+          <DashboardView
+            factories={factories}
+            activeFactory={activeFactory}
+            onSelectFactory={(id) => setActiveFactoryId(id)}
+            onCreateFactory={async () => {
+              const f = createDefaultFactory(`Factory ${factories.length + 1}`);
+              await saveFactory(f);
+              setFactories((prev) => [f, ...prev]);
+              setActiveFactoryId(f.id);
+            }}
+            onDuplicateFactory={async (orig) => {
+              const dup: Factory = {
+                ...structuredClone(orig),
+                id: crypto.randomUUID(),
+                name: `${orig.name} (Copy)`,
+                createdAt: Date.now(),
+                updatedAt: Date.now(),
+              };
+              await saveFactory(dup);
+              setFactories((prev) => [dup, ...prev]);
+              setActiveFactoryId(dup.id);
+            }}
+            onDeleteFactory={async (id) => {
+              await deleteFactory(id);
+              const next = factories.filter((f) => f.id !== id);
+              setFactories(next);
+              if (activeFactoryId === id && next[0]) {
+                setActiveFactoryId(next[0].id);
+              }
+            }}
+            onImportedFactory={(imported) => {
+              setFactories((prev) => [imported, ...prev]);
+              setActiveFactoryId(imported.id);
+            }}
+            onUpdateFactory={handleUpdateFactory}
+            runs={runs}
+            logs={logs}
+            pricing={pricing}
+            onUpdatePricing={(next) => {
+              setPricing(next);
+              savePricingTable(next);
+            }}
+            onKeysChanged={() => setKeyVersion((v) => v + 1)}
+            initialTab={dashboardTab}
+          />
+        )}
+      </div>
+
+      <OnboardingModal
+        open={showOnboarding}
+        onClose={() => setShowOnboarding(false)}
+        onGoToConnections={() => {
+          setShowOnboarding(false);
+          setDashboardTab('connections');
+          setActiveView('dashboard');
+        }}
+        onTryDemo={() => {
+          setShowOnboarding(false);
+          setMode('demo');
+        }}
+      />
+
+      <CeoInteractionModal
+        interaction={activeRun?.pendingInteraction ?? null}
+        onApproveGate={() => void orchestratorRef.current?.resolveCeoGate('approve')}
+        onRejectGate={(c) => void orchestratorRef.current?.resolveCeoGate('reject', c)}
+        onResolveEscalation={(a, g) =>
+          void orchestratorRef.current?.resolveEscalation(a, g)
+        }
+        onResolveLimit={(a) => void orchestratorRef.current?.resolveLimitReached(a)}
+        onResolveModel={(p, m) =>
+          void orchestratorRef.current?.resolveModelUnavailable(p, m)
+        }
+      />
+    </div>
+  );
+}
+
+export default App;
