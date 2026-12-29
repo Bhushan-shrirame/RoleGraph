@@ -248,11 +248,12 @@ describe('Orchestrator Engine', () => {
     expect(state.nodeSnapshots?.sde?.length).toBeGreaterThan(0);
   });
 
-  it('validates all Blueprint Marketplace presets including Parallel SDEs', () => {
+  it('validates all Blueprint Marketplace presets including Parallel SDEs and advanced 10+ node factories', () => {
+    expect(BLUEPRINT_PRESETS.length).toBeGreaterThanOrEqual(8);
     for (const preset of BLUEPRINT_PRESETS) {
       const factory = preset.create();
       const res = validateFactoryGraph(factory);
-      expect(res.valid).toBe(true);
+      expect(res.valid, `Preset ${preset.id} failed: ${res.errors.map((e) => e.message).join('; ')}`).toBe(true);
     }
   });
 

@@ -102,6 +102,70 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       ceoGateAfter: false,
     },
   },
+  {
+    id: 'shared-sde',
+    label: 'Shared Types / Infra SDE',
+    node: {
+      name: 'SDE Shared & Infra',
+      roleTitle: 'Platform & Shared Types Engineer',
+      category: 'sde',
+      avatar: 'IN',
+      color: '#2dd4bf',
+      systemPrompt:
+        'You are SDE Shared & Infra. Implement shared TypeScript interfaces in src/shared/ and package.json/tsconfig.json.',
+      tools: ['file_read', 'file_write', 'terminal', 'diff_viewer'],
+      inputs: ['docs/PRD.md', 'docs/architecture.md', 'tasks.json'],
+      outputs: ['src/shared/', 'package.json'],
+      allowedWritePaths: ['src/shared/', 'package.json', 'tsconfig.json'],
+      reportsTo: 'architect',
+      maxRetries: 3,
+      ceoGateAfter: false,
+    },
+  },
+  {
+    id: 'red-team',
+    label: 'Red-Team / Safety Tester',
+    node: {
+      name: 'Red-Team Tester',
+      roleTitle: 'Adversarial & Safety Reviewer',
+      category: 'reviewer',
+      avatar: 'RT',
+      color: '#fb7185',
+      systemPrompt:
+        'You are the Red-Team Tester. Probe prompts, inputs, and edge cases for injection or unsafe behavior, write reports/redteam.md, and return a structured JSON verdict.',
+      tools: ['file_read', 'file_write', 'terminal'],
+      inputs: ['src/', 'docs/PRD.md'],
+      outputs: ['reports/redteam.md'],
+      allowedWritePaths: ['reports/redteam.md'],
+      reportsTo: 'CEO',
+      rejectionTarget: 'sde',
+      maxRetries: 3,
+      ceoGateAfter: false,
+      isReviewNode: true,
+    },
+  },
+  {
+    id: 'compliance-verifier',
+    label: 'Compliance Verifier',
+    node: {
+      name: 'Compliance Verifier',
+      roleTitle: 'Audit & Policy Engineer',
+      category: 'reviewer',
+      avatar: 'CP',
+      color: '#eab308',
+      systemPrompt:
+        'You are the Compliance Verifier. Verify audit logging, data handling, and policy checks, write reports/compliance.md, and return a structured JSON verdict.',
+      tools: ['file_read', 'file_write', 'diff_viewer'],
+      inputs: ['src/', 'reports/security.md'],
+      outputs: ['reports/compliance.md'],
+      allowedWritePaths: ['reports/compliance.md'],
+      reportsTo: 'CEO',
+      rejectionTarget: 'sde',
+      maxRetries: 2,
+      ceoGateAfter: false,
+      isReviewNode: true,
+    },
+  },
 ];
 
 export const BLUEPRINT_PRESETS: BlueprintPreset[] = [
@@ -343,6 +407,458 @@ export const BLUEPRINT_PRESETS: BlueprintPreset[] = [
           { id: 'r-rev-sde', source: 'reviewer', target: 'sde', kind: 'rejection' },
           { id: 'r-qa-sde', source: 'qa', target: 'sde', kind: 'rejection' },
         ],
+        limits: { ...DEFAULT_LIMITS },
+        createdAt: now,
+        updatedAt: now,
+      };
+    },
+  },
+  {
+    id: 'enterprise-squad-10',
+    name: 'Enterprise Full-Stack Squad (10 Nodes)',
+    description:
+      '3 parallel SDEs (Frontend, Backend, Shared/Infra) + Code Review + Security Audit + QA + Docs + Release.',
+    create: () => {
+      const now = Date.now();
+      const base = createDefaultNodes().filter((n) => n.id !== 'sde');
+      const sharedSde: NodeConfig = {
+        id: 'sde-shared',
+        name: 'SDE Shared & Infra',
+        roleTitle: 'Platform & Shared Types Engineer',
+        category: 'sde',
+        avatar: 'IN',
+        color: '#2dd4bf',
+        systemPrompt:
+          'You are SDE Shared & Infra. Implement shared types in src/shared/ and package.json/tsconfig.json per tasks.json.',
+        tools: ['file_read', 'file_write', 'terminal', 'diff_viewer'],
+        inputs: ['docs/PRD.md', 'docs/architecture.md', 'tasks.json'],
+        outputs: ['src/shared/', 'package.json'],
+        allowedWritePaths: ['src/shared/', 'package.json', 'tsconfig.json', 'vite.config.ts'],
+        reportsTo: 'architect',
+        maxRetries: 3,
+        ceoGateAfter: false,
+        position: { x: 640, y: 20 },
+      };
+      const feSde: NodeConfig = {
+        id: 'sde-frontend',
+        name: 'SDE Frontend',
+        roleTitle: 'Senior Frontend Engineer',
+        category: 'sde',
+        avatar: 'FE',
+        color: '#38bdf8',
+        systemPrompt:
+          'You are SDE Frontend. Build UI modules in src/ui/ and index.html per tasks.json.',
+        tools: ['file_read', 'file_write', 'terminal', 'diff_viewer'],
+        inputs: ['docs/PRD.md', 'docs/architecture.md', 'tasks.json'],
+        outputs: ['src/ui/'],
+        allowedWritePaths: ['src/ui/', 'index.html'],
+        reportsTo: 'architect',
+        maxRetries: 3,
+        ceoGateAfter: false,
+        position: { x: 640, y: 180 },
+      };
+      const beSde: NodeConfig = {
+        id: 'sde-backend',
+        name: 'SDE Backend',
+        roleTitle: 'Senior Backend Engineer',
+        category: 'sde',
+        avatar: 'BE',
+        color: '#34d399',
+        systemPrompt:
+          'You are SDE Backend. Build API and domain logic in src/api/ per tasks.json.',
+        tools: ['file_read', 'file_write', 'terminal', 'diff_viewer'],
+        inputs: ['docs/PRD.md', 'docs/architecture.md', 'tasks.json'],
+        outputs: ['src/api/'],
+        allowedWritePaths: ['src/api/'],
+        reportsTo: 'architect',
+        maxRetries: 3,
+        ceoGateAfter: false,
+        position: { x: 640, y: 340 },
+      };
+      const secNode: NodeConfig = {
+        id: 'security',
+        name: 'Security Auditor',
+        roleTitle: 'AppSec Engineer',
+        category: 'reviewer',
+        avatar: 'SC',
+        color: '#f43f5e',
+        systemPrompt:
+          'You are the Security Auditor. Audit src/shared/, src/ui/, and src/api/, write reports/security.md, and return a JSON verdict.',
+        tools: ['file_read', 'file_write', 'diff_viewer'],
+        inputs: ['src/shared/', 'src/ui/', 'src/api/', 'reports/review.md'],
+        outputs: ['reports/security.md'],
+        allowedWritePaths: ['reports/security.md'],
+        reportsTo: 'CEO',
+        rejectionTarget: 'sde-backend',
+        maxRetries: 3,
+        ceoGateAfter: false,
+        isReviewNode: true,
+        position: { x: 1120, y: 300 },
+      };
+
+      const reviewer = base.find((n) => n.id === 'reviewer')!;
+      reviewer.inputs = ['src/shared/', 'src/ui/', 'src/api/', 'docs/PRD.md', 'docs/architecture.md'];
+      reviewer.rejectionTarget = 'sde-frontend';
+
+      const qa = base.find((n) => n.id === 'qa')!;
+      qa.inputs = ['src/shared/', 'src/ui/', 'src/api/', 'reports/security.md'];
+      qa.rejectionTarget = 'sde-backend';
+      qa.position = { x: 1360, y: 180 };
+
+      const docs = base.find((n) => n.id === 'docs')!;
+      docs.inputs = ['src/shared/', 'src/ui/', 'src/api/', 'reports/test-report.md'];
+      docs.position = { x: 1620, y: 180 };
+
+      const release = base.find((n) => n.id === 'release')!;
+      release.inputs = ['src/shared/', 'src/ui/', 'src/api/', 'README.md', 'docs/api.md', 'docs/user-guide.md', 'reports/test-report.md'];
+      release.rejectionTarget = 'sde-backend';
+      release.position = { x: 1880, y: 180 };
+
+      return {
+        id: crypto.randomUUID(),
+        name: 'Enterprise Full-Stack Squad',
+        description:
+          '10-node squad with 3 parallel SDEs, Code Review, Security Audit, QA, Docs, and Release Manager.',
+        defaultProvider: 'gemini',
+        defaultModel: 'gemini-4-neon',
+        nodes: [...base, sharedSde, feSde, beSde, secNode],
+        edges: [
+          { id: 'e-res-arch', source: 'researcher', target: 'architect', kind: 'forward' },
+          { id: 'e-arch-sh', source: 'architect', target: 'sde-shared', kind: 'forward' },
+          { id: 'e-arch-fe', source: 'architect', target: 'sde-frontend', kind: 'forward' },
+          { id: 'e-arch-be', source: 'architect', target: 'sde-backend', kind: 'forward' },
+          { id: 'e-sh-rev', source: 'sde-shared', target: 'reviewer', kind: 'forward' },
+          { id: 'e-fe-rev', source: 'sde-frontend', target: 'reviewer', kind: 'forward' },
+          { id: 'e-be-rev', source: 'sde-backend', target: 'reviewer', kind: 'forward' },
+          { id: 'e-rev-sec', source: 'reviewer', target: 'security', kind: 'forward' },
+          { id: 'e-sec-qa', source: 'security', target: 'qa', kind: 'forward' },
+          { id: 'e-qa-docs', source: 'qa', target: 'docs', kind: 'forward' },
+          { id: 'e-docs-rel', source: 'docs', target: 'release', kind: 'forward' },
+          { id: 'r-rev-fe', source: 'reviewer', target: 'sde-frontend', kind: 'rejection' },
+          { id: 'r-sec-be', source: 'security', target: 'sde-backend', kind: 'rejection' },
+          { id: 'r-qa-be', source: 'qa', target: 'sde-backend', kind: 'rejection' },
+          { id: 'r-rel-be', source: 'release', target: 'sde-backend', kind: 'rejection' },
+        ],
+        limits: { ...DEFAULT_LIMITS },
+        createdAt: now,
+        updatedAt: now,
+      };
+    },
+  },
+  {
+    id: 'ai-agentic-factory',
+    name: 'AI & Agentic App Factory (9 Nodes)',
+    description:
+      'Parallel Core SDE + Prompt/Eval Engineer, Code Review, Red-Team Safety Tester, QA, Docs, and Release.',
+    create: () => {
+      const now = Date.now();
+      const base = createDefaultNodes().filter((n) => n.id !== 'sde');
+      const coreSde: NodeConfig = {
+        id: 'sde-core',
+        name: 'Core AI SDE',
+        roleTitle: 'AI Application Engineer',
+        category: 'sde',
+        avatar: 'AI',
+        color: '#34d399',
+        systemPrompt:
+          'You are Core AI SDE. Build the TypeScript agent runtime and tools in src/core/ and package.json.',
+        tools: ['file_read', 'file_write', 'terminal', 'diff_viewer'],
+        inputs: ['docs/PRD.md', 'docs/architecture.md', 'tasks.json'],
+        outputs: ['src/core/', 'package.json'],
+        allowedWritePaths: ['src/core/', 'package.json', 'tsconfig.json'],
+        reportsTo: 'architect',
+        maxRetries: 3,
+        ceoGateAfter: false,
+        position: { x: 640, y: 90 },
+      };
+      const evalSde: NodeConfig = {
+        id: 'sde-evals',
+        name: 'Prompt & Eval Engineer',
+        roleTitle: 'Prompts & Evaluation Specialist',
+        category: 'sde',
+        avatar: 'EV',
+        color: '#a855f7',
+        systemPrompt:
+          'You are Prompt & Eval Engineer. Author system prompts and eval datasets in src/prompts/ per tasks.json.',
+        tools: ['file_read', 'file_write', 'terminal'],
+        inputs: ['docs/PRD.md', 'docs/architecture.md', 'tasks.json'],
+        outputs: ['src/prompts/'],
+        allowedWritePaths: ['src/prompts/'],
+        reportsTo: 'architect',
+        maxRetries: 3,
+        ceoGateAfter: false,
+        position: { x: 640, y: 280 },
+      };
+      const redTeam: NodeConfig = {
+        id: 'red-team',
+        name: 'Red-Team Tester',
+        roleTitle: 'Adversarial & Safety Reviewer',
+        category: 'reviewer',
+        avatar: 'RT',
+        color: '#fb7185',
+        systemPrompt:
+          'You are Red-Team Tester. Probe src/prompts/ and src/core/ for prompt injection and unsafe outputs, write reports/redteam.md, and return a JSON verdict.',
+        tools: ['file_read', 'file_write', 'terminal'],
+        inputs: ['src/core/', 'src/prompts/', 'reports/review.md'],
+        outputs: ['reports/redteam.md'],
+        allowedWritePaths: ['reports/redteam.md'],
+        reportsTo: 'CEO',
+        rejectionTarget: 'sde-evals',
+        maxRetries: 3,
+        ceoGateAfter: false,
+        isReviewNode: true,
+        position: { x: 1120, y: 280 },
+      };
+
+      const reviewer = base.find((n) => n.id === 'reviewer')!;
+      reviewer.inputs = ['src/core/', 'src/prompts/', 'docs/PRD.md', 'docs/architecture.md'];
+      reviewer.rejectionTarget = 'sde-core';
+
+      const qa = base.find((n) => n.id === 'qa')!;
+      qa.inputs = ['src/core/', 'src/prompts/', 'reports/redteam.md'];
+      qa.rejectionTarget = 'sde-core';
+      qa.position = { x: 1360, y: 180 };
+
+      const docs = base.find((n) => n.id === 'docs')!;
+      docs.inputs = ['src/core/', 'src/prompts/', 'reports/test-report.md'];
+      docs.position = { x: 1620, y: 180 };
+
+      const release = base.find((n) => n.id === 'release')!;
+      release.inputs = ['src/core/', 'src/prompts/', 'README.md', 'docs/api.md', 'docs/user-guide.md', 'reports/test-report.md'];
+      release.rejectionTarget = 'sde-core';
+      release.position = { x: 1880, y: 180 };
+
+      return {
+        id: crypto.randomUUID(),
+        name: 'AI & Agentic App Factory',
+        description:
+          '9-node factory with parallel Core AI SDE + Prompt/Eval Engineer and dedicated Red-Team Safety Tester.',
+        defaultProvider: 'gemini',
+        defaultModel: 'gemini-4-neon',
+        nodes: [...base, coreSde, evalSde, redTeam],
+        edges: [
+          { id: 'e-res-arch', source: 'researcher', target: 'architect', kind: 'forward' },
+          { id: 'e-arch-core', source: 'architect', target: 'sde-core', kind: 'forward' },
+          { id: 'e-arch-eval', source: 'architect', target: 'sde-evals', kind: 'forward' },
+          { id: 'e-core-rev', source: 'sde-core', target: 'reviewer', kind: 'forward' },
+          { id: 'e-eval-rev', source: 'sde-evals', target: 'reviewer', kind: 'forward' },
+          { id: 'e-rev-rt', source: 'reviewer', target: 'red-team', kind: 'forward' },
+          { id: 'e-rt-qa', source: 'red-team', target: 'qa', kind: 'forward' },
+          { id: 'e-qa-docs', source: 'qa', target: 'docs', kind: 'forward' },
+          { id: 'e-docs-rel', source: 'docs', target: 'release', kind: 'forward' },
+          { id: 'r-rev-core', source: 'reviewer', target: 'sde-core', kind: 'rejection' },
+          { id: 'r-rt-eval', source: 'red-team', target: 'sde-evals', kind: 'rejection' },
+          { id: 'r-qa-core', source: 'qa', target: 'sde-core', kind: 'rejection' },
+          { id: 'r-rel-core', source: 'release', target: 'sde-core', kind: 'rejection' },
+        ],
+        limits: { ...DEFAULT_LIMITS },
+        createdAt: now,
+        updatedAt: now,
+      };
+    },
+  },
+  {
+    id: 'fintech-compliance-11',
+    name: 'High-Compliance FinTech Factory (11 Nodes)',
+    description:
+      'Parallel Ledger & UI SDEs, Code Review, AppSec, Compliance Verifier, QA, Perf Benchmark, Docs, and Release.',
+    create: () => {
+      const now = Date.now();
+      const base = createDefaultNodes().filter((n) => n.id !== 'sde');
+      const ledgerSde: NodeConfig = {
+        id: 'sde-ledger',
+        name: 'Ledger & API SDE',
+        roleTitle: 'Core Financial Systems Engineer',
+        category: 'sde',
+        avatar: 'LG',
+        color: '#34d399',
+        systemPrompt:
+          'You are Ledger & API SDE. Implement deterministic arithmetic, validation, and package.json in src/ledger/.',
+        tools: ['file_read', 'file_write', 'terminal', 'diff_viewer'],
+        inputs: ['docs/PRD.md', 'docs/architecture.md', 'tasks.json'],
+        outputs: ['src/ledger/', 'package.json'],
+        allowedWritePaths: ['src/ledger/', 'package.json', 'tsconfig.json'],
+        reportsTo: 'architect',
+        maxRetries: 3,
+        ceoGateAfter: false,
+        position: { x: 640, y: 80 },
+      };
+      const uiSde: NodeConfig = {
+        id: 'sde-ui',
+        name: 'UI & Auth SDE',
+        roleTitle: 'Frontend Security Engineer',
+        category: 'sde',
+        avatar: 'UI',
+        color: '#38bdf8',
+        systemPrompt:
+          'You are UI & Auth SDE. Implement accessible, sanitized UI components in src/ui/ per tasks.json.',
+        tools: ['file_read', 'file_write', 'terminal', 'diff_viewer'],
+        inputs: ['docs/PRD.md', 'docs/architecture.md', 'tasks.json'],
+        outputs: ['src/ui/'],
+        allowedWritePaths: ['src/ui/', 'index.html'],
+        reportsTo: 'architect',
+        maxRetries: 3,
+        ceoGateAfter: false,
+        position: { x: 640, y: 280 },
+      };
+      const secNode: NodeConfig = {
+        id: 'security',
+        name: 'AppSec Auditor',
+        roleTitle: 'Application Security Engineer',
+        category: 'reviewer',
+        avatar: 'SC',
+        color: '#f43f5e',
+        systemPrompt:
+          'You are AppSec Auditor. Audit src/ledger/ and src/ui/ for injection, overflow, and auth flaws, write reports/security.md, and return a JSON verdict.',
+        tools: ['file_read', 'file_write', 'diff_viewer'],
+        inputs: ['src/ledger/', 'src/ui/', 'reports/review.md'],
+        outputs: ['reports/security.md'],
+        allowedWritePaths: ['reports/security.md'],
+        reportsTo: 'CEO',
+        rejectionTarget: 'sde-ledger',
+        maxRetries: 3,
+        ceoGateAfter: false,
+        isReviewNode: true,
+        position: { x: 1120, y: 90 },
+      };
+      const complianceNode: NodeConfig = {
+        id: 'compliance',
+        name: 'Compliance Verifier',
+        roleTitle: 'Audit & Policy Engineer',
+        category: 'reviewer',
+        avatar: 'CP',
+        color: '#eab308',
+        systemPrompt:
+          'You are Compliance Verifier. Verify audit trails and policy controls, write reports/compliance.md, and return a JSON verdict.',
+        tools: ['file_read', 'file_write'],
+        inputs: ['src/ledger/', 'reports/security.md'],
+        outputs: ['reports/compliance.md'],
+        allowedWritePaths: ['reports/compliance.md'],
+        reportsTo: 'CEO',
+        rejectionTarget: 'sde-ledger',
+        maxRetries: 2,
+        ceoGateAfter: false,
+        isReviewNode: true,
+        position: { x: 1120, y: 290 },
+      };
+      const perfNode: NodeConfig = {
+        id: 'perf',
+        name: 'Perf Engineer',
+        roleTitle: 'Performance & Bundle Engineer',
+        category: 'custom',
+        avatar: 'PF',
+        color: '#c084fc',
+        systemPrompt:
+          'You are Perf Engineer. Measure build and test timings and write reports/perf.md.',
+        tools: ['file_read', 'file_write', 'terminal'],
+        inputs: ['src/ledger/', 'src/ui/', 'reports/test-report.md'],
+        outputs: ['reports/perf.md'],
+        allowedWritePaths: ['reports/perf.md'],
+        reportsTo: 'CEO',
+        maxRetries: 2,
+        ceoGateAfter: false,
+        position: { x: 1620, y: 320 },
+      };
+
+      const reviewer = base.find((n) => n.id === 'reviewer')!;
+      reviewer.inputs = ['src/ledger/', 'src/ui/', 'docs/PRD.md', 'docs/architecture.md'];
+      reviewer.rejectionTarget = 'sde-ui';
+
+      const qa = base.find((n) => n.id === 'qa')!;
+      qa.inputs = ['src/ledger/', 'src/ui/', 'reports/compliance.md'];
+      qa.rejectionTarget = 'sde-ledger';
+      qa.position = { x: 1380, y: 180 };
+
+      const docs = base.find((n) => n.id === 'docs')!;
+      docs.inputs = ['src/ledger/', 'src/ui/', 'reports/test-report.md'];
+      docs.position = { x: 1620, y: 110 };
+
+      const release = base.find((n) => n.id === 'release')!;
+      release.inputs = [
+        'src/ledger/',
+        'src/ui/',
+        'README.md',
+        'docs/api.md',
+        'docs/user-guide.md',
+        'reports/perf.md',
+      ];
+      release.rejectionTarget = 'sde-ledger';
+      release.position = { x: 1900, y: 180 };
+
+      return {
+        id: crypto.randomUUID(),
+        name: 'High-Compliance FinTech Factory',
+        description:
+          '11-node enterprise pipeline with AppSec, Compliance Verifier, and Performance benchmarking.',
+        defaultProvider: 'gemini',
+        defaultModel: 'gemini-4-neon',
+        nodes: [...base, ledgerSde, uiSde, secNode, complianceNode, perfNode],
+        edges: [
+          { id: 'e-res-arch', source: 'researcher', target: 'architect', kind: 'forward' },
+          { id: 'e-arch-lg', source: 'architect', target: 'sde-ledger', kind: 'forward' },
+          { id: 'e-arch-ui', source: 'architect', target: 'sde-ui', kind: 'forward' },
+          { id: 'e-lg-rev', source: 'sde-ledger', target: 'reviewer', kind: 'forward' },
+          { id: 'e-ui-rev', source: 'sde-ui', target: 'reviewer', kind: 'forward' },
+          { id: 'e-rev-sec', source: 'reviewer', target: 'security', kind: 'forward' },
+          { id: 'e-sec-cmp', source: 'security', target: 'compliance', kind: 'forward' },
+          { id: 'e-cmp-qa', source: 'compliance', target: 'qa', kind: 'forward' },
+          { id: 'e-qa-docs', source: 'qa', target: 'docs', kind: 'forward' },
+          { id: 'e-qa-perf', source: 'qa', target: 'perf', kind: 'forward' },
+          { id: 'e-docs-rel', source: 'docs', target: 'release', kind: 'forward' },
+          { id: 'e-perf-rel', source: 'perf', target: 'release', kind: 'forward' },
+          { id: 'r-rev-ui', source: 'reviewer', target: 'sde-ui', kind: 'rejection' },
+          { id: 'r-sec-lg', source: 'security', target: 'sde-ledger', kind: 'rejection' },
+          { id: 'r-cmp-lg', source: 'compliance', target: 'sde-ledger', kind: 'rejection' },
+          { id: 'r-qa-lg', source: 'qa', target: 'sde-ledger', kind: 'rejection' },
+          { id: 'r-rel-lg', source: 'release', target: 'sde-ledger', kind: 'rejection' },
+        ],
+        limits: { ...DEFAULT_LIMITS },
+        createdAt: now,
+        updatedAt: now,
+      };
+    },
+  },
+  {
+    id: 'library-sdk-8',
+    name: 'Library & SDK Publisher (8 Nodes)',
+    description:
+      'API Designer → SDK Core → Type/API Review → Unit & Compat QA → API Docs → Bundle Auditor → Release.',
+    create: () => {
+      const now = Date.now();
+      const base = createDefaultNodes();
+      const perfNode: NodeConfig = {
+        id: 'bundle-audit',
+        name: 'Bundle & Tree-Shake Auditor',
+        roleTitle: 'SDK Packaging Engineer',
+        category: 'custom',
+        avatar: 'BA',
+        color: '#c084fc',
+        systemPrompt:
+          'You are the Bundle & Tree-Shake Auditor. Verify ESM/CJS exports and bundle size in reports/bundle.md.',
+        tools: ['file_read', 'file_write', 'terminal'],
+        inputs: ['src/', 'package.json', 'README.md'],
+        outputs: ['reports/bundle.md'],
+        allowedWritePaths: ['reports/bundle.md'],
+        reportsTo: 'CEO',
+        maxRetries: 2,
+        ceoGateAfter: false,
+        position: { x: 1540, y: 340 },
+      };
+      const release = base.find((n) => n.id === 'release')!;
+      release.inputs = [...release.inputs, 'reports/bundle.md'];
+      const edges = [
+        ...createDefaultEdges(),
+        { id: 'e-docs-ba', source: 'docs', target: 'bundle-audit', kind: 'forward' as const },
+        { id: 'e-ba-rel', source: 'bundle-audit', target: 'release', kind: 'forward' as const },
+      ];
+      return {
+        id: crypto.randomUUID(),
+        name: 'Library & SDK Publisher',
+        description: '8-node pipeline tailored for npm packages, TypeScript SDKs, and libraries.',
+        defaultProvider: 'gemini',
+        defaultModel: 'gemini-4-neon',
+        nodes: [...base, perfNode],
+        edges,
         limits: { ...DEFAULT_LIMITS },
         createdAt: now,
         updatedAt: now,

@@ -419,22 +419,30 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               Blueprint Marketplace
             </h3>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
-              {BLUEPRINT_PRESETS.map((bp) => (
-                <div
-                  key={bp.id}
-                  className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-3 flex flex-col gap-2"
-                >
-                  <div className="text-xs font-semibold text-zinc-100">{bp.name}</div>
-                  <p className="text-[11px] text-zinc-400 flex-1">{bp.description}</p>
-                  <button
-                    type="button"
-                    onClick={() => onCreateFromBlueprint(bp.create())}
-                    className="mt-1 px-2.5 py-1 rounded bg-zinc-800 hover:bg-indigo-600 text-zinc-200 hover:text-white text-[11px] font-medium transition-colors"
+              {BLUEPRINT_PRESETS.map((bp) => {
+                const previewFactory = bp.create();
+                return (
+                  <div
+                    key={bp.id}
+                    className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-3 flex flex-col gap-2"
                   >
-                    Create Factory
-                  </button>
-                </div>
-              ))}
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="text-xs font-semibold text-zinc-100">{bp.name}</div>
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300 shrink-0">
+                        {previewFactory.nodes.length} Nodes
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-zinc-400 flex-1">{bp.description}</p>
+                    <button
+                      type="button"
+                      onClick={() => onCreateFromBlueprint(bp.create())}
+                      className="mt-1 px-2.5 py-1 rounded bg-zinc-800 hover:bg-indigo-600 text-zinc-200 hover:text-white text-[11px] font-medium transition-colors"
+                    >
+                      Create Factory
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           </div>
 
