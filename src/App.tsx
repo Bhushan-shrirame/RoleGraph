@@ -3,6 +3,7 @@ import type { Factory, NodeConfig, NodeStatus, ProviderId } from './types/factor
 import type { ModelPricing } from './types/llm';
 import type { ArtifactFile, RunLogEntry, RunState } from './types/run';
 import { createDefaultFactory } from './data/defaultBlueprint';
+import { BLUEPRINT_PRESETS } from './data/blueprints';
 import {
   appendLog,
   clearArtifactsAndLogsForRun,
@@ -40,6 +41,7 @@ import {
   prepareReplayFromNode,
 } from './engine/orchestrator';
 import { TopBar, type AppView } from './components/TopBar';
+import { HomeView } from './components/HomeView';
 import { FactoryCanvas } from './components/FactoryCanvas';
 import { InspectorDrawer } from './components/InspectorDrawer';
 import { ProjectIntakeView } from './components/ProjectIntakeView';
@@ -54,7 +56,7 @@ const ONBOARDING_SEEN_KEY = 'rolegraph:onboardingSeen';
 export function App() {
   const [factories, setFactories] = useState<Factory[]>([]);
   const [activeFactoryId, setActiveFactoryId] = useState<string>('');
-  const [activeView, setActiveView] = useState<AppView>('canvas');
+  const [activeView, setActiveView] = useState<AppView>('home');
   const [dashboardTab, setDashboardTab] = useState<'factories' | 'connections'>('factories');
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
 
@@ -404,6 +406,35 @@ export function App() {
       />
 
       <div className="flex-1 flex overflow-hidden">
+        {activeView === 'home' && (
+          <HomeView
+            factories={factories}
+            runs={runs}
+            mode={mode}
+            onChangeMode={setMode}
+            onCreateProject={async ({ projectIdea: idea, blueprintId, openTarget }) => {
+              const preset =
+                BLUEPRINT_PRESETS.find((b) => b.id === blueprintId) ?? BLUEPRINT_PRESETS[0];
+              const newFactory = preset.create();
+              await saveFactory(newFactory);
+              setFactories((prev) => [newFactory, ...prev]);
+              setActiveFactoryId(newFactory.id);
+              setProjectIdea(idea);
+              setSelectedNodeId(null);
+              setActiveView(openTarget);
+            }}
+            onSelectFactory={(fid, target) => {
+              setActiveFactoryId(fid);
+              setSelectedNodeId(null);
+              setActiveView(target);
+            }}
+            onOpenConnections={() => {
+              setDashboardTab('connections');
+              setActiveView('dashboard');
+            }}
+          />
+        )}
+
         {activeView === 'canvas' && (
           <>
             <FactoryCanvas

@@ -3,6 +3,7 @@ import {
   Activity,
   Cpu,
   FolderTree,
+  Home,
   KeyRound,
   LayoutDashboard,
   Play,
@@ -11,7 +12,7 @@ import {
 import type { Factory } from '../types/factory';
 import type { RunState } from '../types/run';
 
-export type AppView = 'canvas' | 'intake' | 'activity' | 'explorer' | 'dashboard';
+export type AppView = 'home' | 'canvas' | 'intake' | 'activity' | 'explorer' | 'dashboard';
 
 interface TopBarProps {
   factories: Factory[];
@@ -41,6 +42,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenConnections,
 }) => {
   const navItems: Array<{ id: AppView; label: string; icon: React.ReactNode }> = [
+    { id: 'home', label: 'Home', icon: <Home className="w-4 h-4" /> },
     { id: 'canvas', label: 'Canvas', icon: <Workflow className="w-4 h-4" /> },
     { id: 'intake', label: 'Intake & Run', icon: <Play className="w-4 h-4" /> },
     { id: 'activity', label: 'Activity', icon: <Activity className="w-4 h-4" /> },
@@ -54,12 +56,16 @@ export const TopBar: React.FC<TopBarProps> = ({
   return (
     <header className="h-14 border-b border-zinc-800 bg-zinc-950/95 px-4 flex items-center justify-between gap-4 shrink-0">
       <div className="flex items-center gap-3 min-w-0">
-        <div className="flex items-center gap-2 font-semibold text-zinc-100 tracking-tight">
+        <button
+          type="button"
+          onClick={() => onSelectView('home')}
+          className="flex items-center gap-2 font-semibold text-zinc-100 tracking-tight hover:opacity-90"
+        >
           <div className="w-7 h-7 rounded-md bg-indigo-600 flex items-center justify-center text-white">
             <Cpu className="w-4 h-4" />
           </div>
           <span>RoleGraph</span>
-        </div>
+        </button>
 
         <span className="text-zinc-700">/</span>
 
