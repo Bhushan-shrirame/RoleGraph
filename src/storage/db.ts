@@ -7,6 +7,15 @@ interface StoredArtifact extends ArtifactFile {
   runId: string;
 }
 
+export interface StoredUser {
+  id: string;
+  name: string;
+  email: string;
+  salt: string;
+  passwordHash: string;
+  createdAt: number;
+}
+
 interface RoleGraphDB extends DBSchema {
   factories: {
     key: string;
@@ -27,10 +36,15 @@ interface RoleGraphDB extends DBSchema {
     value: StoredArtifact;
     indexes: { 'by-run': string };
   };
+  users: {
+    key: string;
+    value: StoredUser;
+    indexes: { 'by-email': string };
+  };
 }
 
 const DB_NAME = 'rolegraph-db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 let dbPromise: Promise<IDBPDatabase<RoleGraphDB>> | null = null;
 
@@ -52,6 +66,10 @@ export function getDB(): Promise<IDBPDatabase<RoleGraphDB>> {
         if (!db.objectStoreNames.contains('artifacts')) {
           const artStore = db.createObjectStore('artifacts', { keyPath: 'id' });
           artStore.createIndex('by-run', 'runId');
+        }
+        if (!db.objectStoreNames.contains('users')) {
+          const usersStore = db.createObjectStore('users', { keyPath: 'id' });
+          usersStore.createIndex('by-email', 'email', { unique: true });
         }
       },
     });

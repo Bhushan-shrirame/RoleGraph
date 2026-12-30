@@ -6,11 +6,14 @@ import {
   Home,
   KeyRound,
   LayoutDashboard,
+  LogIn,
+  LogOut,
   Play,
   Workflow,
 } from 'lucide-react';
 import type { Factory } from '../types/factory';
 import type { RunState } from '../types/run';
+import type { AuthUser } from '../auth/authStore';
 
 export type AppView = 'home' | 'canvas' | 'intake' | 'activity' | 'explorer' | 'dashboard';
 
@@ -25,6 +28,9 @@ interface TopBarProps {
   geminiConnected: boolean;
   claudeConnected: boolean;
   openaiConnected: boolean;
+  currentUser: AuthUser | null;
+  onOpenAuth: () => void;
+  onLogout: () => void;
   onOpenConnections: () => void;
 }
 
@@ -39,6 +45,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   geminiConnected,
   claudeConnected,
   openaiConnected,
+  currentUser,
+  onOpenAuth,
+  onLogout,
   onOpenConnections,
 }) => {
   const navItems: Array<{ id: AppView; label: string; icon: React.ReactNode }> = [
@@ -144,6 +153,38 @@ export const TopBar: React.FC<TopBarProps> = ({
               : 'Connect Keys'}
           </span>
         </button>
+
+        {currentUser ? (
+          <div className="flex items-center gap-2 pl-2 border-l border-zinc-800">
+            <div
+              className="w-7 h-7 rounded-full bg-indigo-600/30 border border-indigo-500/40 flex items-center justify-center text-[11px] font-semibold text-indigo-200"
+              title={`${currentUser.name} (${currentUser.email})`}
+            >
+              {currentUser.name.slice(0, 2).toUpperCase()}
+            </div>
+            <span className="hidden lg:inline text-xs text-zinc-200 max-w-[110px] truncate">
+              {currentUser.name}
+            </span>
+            <button
+              type="button"
+              onClick={onLogout}
+              title="Sign Out"
+              aria-label="Sign Out"
+              className="p-1.5 rounded-md text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={onOpenAuth}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium transition-colors"
+          >
+            <LogIn className="w-3.5 h-3.5" />
+            Sign In
+          </button>
+        )}
       </div>
     </header>
   );

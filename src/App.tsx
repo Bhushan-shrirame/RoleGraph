@@ -44,6 +44,8 @@ import {
 import { TopBar, type AppView } from './components/TopBar';
 import { HomeView } from './components/HomeView';
 import { CeoInteractionModal, OnboardingModal } from './components/Modals';
+import { AuthModal } from './components/AuthModal';
+import { getActiveSessionUser, logoutUser, type AuthUser } from './auth/authStore';
 
 const FactoryCanvas = lazy(() =>
   import('./components/FactoryCanvas').then((m) => ({ default: m.FactoryCanvas }))
@@ -91,6 +93,8 @@ export function App() {
   const [pricing, setPricing] = useState<ModelPricing[]>(() => loadPricingTable());
   const [keyVersion, setKeyVersion] = useState(0);
   const [showOnboarding, setShowOnboarding] = useState(false);
+  const [showAuthModal, setShowAuthModal] = useState(false);
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => getActiveSessionUser());
   const [lockedByOtherTab, setLockedByOtherTab] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [terminalOutput, setTerminalOutput] = useState<string>('');
@@ -425,6 +429,12 @@ export function App() {
         geminiConnected={geminiConnected}
         claudeConnected={claudeConnected}
         openaiConnected={openaiConnected}
+        currentUser={currentUser}
+        onOpenAuth={() => setShowAuthModal(true)}
+        onLogout={() => {
+          logoutUser();
+          setCurrentUser(null);
+        }}
         onOpenConnections={() => {
           setDashboardTab('connections');
           setActiveView('dashboard');
@@ -612,6 +622,14 @@ export function App() {
         onResolveModel={(p, m) =>
           void orchestratorRef.current?.resolveModelUnavailable(p, m)
         }
+      />
+      <AuthModal
+        open={showAuthModal}
+        onClose={() => setShowAuthModal(false)}
+        onSuccess={(user) => {
+          setCurrentUser(user);
+          setShowAuthModal(false);
+        }}
       />
     </div>
   );
