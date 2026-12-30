@@ -169,3 +169,13 @@ export async function clearArtifactsAndLogsForRun(runId: string): Promise<void> 
   for (const k of artKeys) await tx.objectStore('artifacts').delete(k);
   await tx.done;
 }
+
+export async function pruneOldRuns(factoryId: string, keepCount = 25): Promise<number> {
+  const runs = await listRunsForFactory(factoryId);
+  if (runs.length <= keepCount) return 0;
+  const toDelete = runs.slice(keepCount);
+  for (const r of toDelete) {
+    await deleteRunData(r.id);
+  }
+  return toDelete.length;
+}

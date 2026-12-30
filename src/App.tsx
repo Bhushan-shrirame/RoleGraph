@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Factory, NodeConfig, NodeStatus, ProviderId } from './types/factory';
 import type { ModelPricing } from './types/llm';
 import type { ArtifactFile, RunLogEntry, RunState } from './types/run';
@@ -12,6 +12,7 @@ import {
   getLogsForRun,
   listFactories,
   listRunsForFactory,
+  pruneOldRuns,
   saveArtifact,
   saveFactory,
   saveRun,
@@ -42,13 +43,28 @@ import {
 } from './engine/orchestrator';
 import { TopBar, type AppView } from './components/TopBar';
 import { HomeView } from './components/HomeView';
-import { FactoryCanvas } from './components/FactoryCanvas';
-import { InspectorDrawer } from './components/InspectorDrawer';
-import { ProjectIntakeView } from './components/ProjectIntakeView';
-import { ActivityFeedView } from './components/ActivityFeedView';
-import { WorkspaceExplorerView } from './components/WorkspaceExplorerView';
-import { DashboardView } from './components/DashboardView';
 import { CeoInteractionModal, OnboardingModal } from './components/Modals';
+
+const FactoryCanvas = lazy(() =>
+  import('./components/FactoryCanvas').then((m) => ({ default: m.FactoryCanvas }))
+);
+const InspectorDrawer = lazy(() =>
+  import('./components/InspectorDrawer').then((m) => ({ default: m.InspectorDrawer }))
+);
+const ProjectIntakeView = lazy(() =>
+  import('./components/ProjectIntakeView').then((m) => ({ default: m.ProjectIntakeView }))
+);
+const ActivityFeedView = lazy(() =>
+  import('./components/ActivityFeedView').then((m) => ({ default: m.ActivityFeedView }))
+);
+const WorkspaceExplorerView = lazy(() =>
+  import('./components/WorkspaceExplorerView').then((m) => ({
+    default: m.WorkspaceExplorerView,
+  }))
+);
+const DashboardView = lazy(() =>
+  import('./components/DashboardView').then((m) => ({ default: m.DashboardView }))
+);
 
 const ACTIVE_FACTORY_KEY = 'rolegraph:activeFactoryId';
 const ONBOARDING_SEEN_KEY = 'rolegraph:onboardingSeen';
@@ -202,8 +218,14 @@ export function App() {
       };
 
       let runtime: WorkspaceRuntime;
+      const MAX_TERMINAL_CHARS = 200_000;
       const onTerminalChunk = (chunk: string) => {
-        setTerminalOutput((prev) => prev + chunk);
+        setTerminalOutput((prev) => {
+          const next = prev + chunk;
+          return next.length > MAX_TERMINAL_CHARS
+            ? next.slice(next.length - MAX_TERMINAL_CHARS)
+            : next;
+        });
       };
       if (runState.mode === 'live' && typeof window !== 'undefined' && window.crossOriginIsolated) {
         const wcRuntime = new WebContainerWorkspaceRuntime(seedArtifacts, onFileSaved, {
@@ -263,10 +285,13 @@ export function App() {
           void appendLog(entry);
         },
         onStreamText: (nodeId, chunk) => {
-          setStreamBuffer((prev) => ({
-            ...prev,
-            [nodeId]: (prev[nodeId] ?? '') + chunk,
-          }));
+          setStreamBuffer((prev) => {
+            const next = (prev[nodeId] ?? '') + chunk;
+            return {
+              ...prev,
+              [nodeId]: next.length > 64_000 ? next.slice(next.length - 64_000) : next,
+            };
+          });
         },
         webSearchFn,
       });
@@ -298,6 +323,7 @@ export function App() {
 
     const newRun = createInitialRunState(activeFactory, projectIdea, mode);
     await saveRun(newRun);
+    void pruneOldRuns(activeFactory.id, 25);
     setActiveRun(newRun);
     setLogs([]);
     setActiveView('activity');
@@ -406,7 +432,14 @@ export function App() {
       />
 
       <div className="flex-1 flex overflow-hidden">
-        {activeView === 'home' && (
+        <Suspense
+          fallback={
+            <div className="flex-1 flex items-center justify-center text-xs text-zinc-500">
+              Loading view...
+            </div>
+          }
+        >
+          {activeView === 'home' && (
           <HomeView
             factories={factories}
             runs={runs}
@@ -549,6 +582,7 @@ export function App() {
             initialTab={dashboardTab}
           />
         )}
+        </Suspense>
       </div>
 
       <OnboardingModal
