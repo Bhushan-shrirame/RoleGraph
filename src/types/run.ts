@@ -95,6 +95,7 @@ export type RunStatus =
 export interface RunState {
   id: string;
   factoryId: string;
+  ownerId?: string;
   factorySnapshot: Factory;
   mode: 'live' | 'demo';
   status: RunStatus;

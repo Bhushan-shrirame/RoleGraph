@@ -8,6 +8,7 @@ import {
   GitCompare,
   Globe,
   MessageSquarePlus,
+  Play,
   Terminal,
 } from 'lucide-react';
 import type { ArtifactFile } from '../types/run';
@@ -19,6 +20,7 @@ interface WorkspaceExplorerViewProps {
   previewUrl?: string | null;
   terminalOutput?: string;
   onRunCommand?: (cmd: string) => Promise<void>;
+  onBootAndRunWebContainer?: () => Promise<void>;
   onAddAnnotation?: (path: string, line: number, comment: string) => void;
 }
 
@@ -27,6 +29,7 @@ export const WorkspaceExplorerView: React.FC<WorkspaceExplorerViewProps> = ({
   previewUrl,
   terminalOutput = '',
   onRunCommand,
+  onBootAndRunWebContainer,
   onAddAnnotation,
 }) => {
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
@@ -137,7 +140,27 @@ export const WorkspaceExplorerView: React.FC<WorkspaceExplorerViewProps> = ({
                 ? previewUrl || 'Live App Preview (WebContainer)'
                 : activeFile?.path || 'No file selected'}
           </div>
-          <div className="flex items-center gap-1 bg-zinc-900 border border-zinc-800 p-0.5 rounded-md">
+          <div className="flex items-center gap-2">
+            {onBootAndRunWebContainer && (
+              <button
+                type="button"
+                disabled={artifacts.length === 0 || runningCmd}
+                onClick={async () => {
+                  setRunningCmd(true);
+                  setViewMode('terminal');
+                  try {
+                    await onBootAndRunWebContainer();
+                  } finally {
+                    setRunningCmd(false);
+                  }
+                }}
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-[11px] font-medium"
+              >
+                <Play className="w-3 h-3" />
+                Run in WebContainer
+              </button>
+            )}
+            <div className="flex items-center gap-1 bg-zinc-900 border border-zinc-800 p-0.5 rounded-md">
             <button
               type="button"
               onClick={() => setViewMode('code')}
@@ -190,6 +213,7 @@ export const WorkspaceExplorerView: React.FC<WorkspaceExplorerViewProps> = ({
               <Terminal className="w-3 h-3" />
               Terminal
             </button>
+            </div>
           </div>
         </div>
 

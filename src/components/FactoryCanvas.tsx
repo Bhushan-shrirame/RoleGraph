@@ -294,6 +294,21 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
         <Controls />
         <MiniMap nodeColor={(n) => (n.data as FactoryNodeData).node.color} />
       </ReactFlow>
+
+      <div className="absolute bottom-3 left-14 z-10 hidden sm:flex items-center gap-3 px-3 py-1.5 rounded-lg bg-zinc-900/90 border border-zinc-800 text-[11px] text-zinc-400">
+        <span className="flex items-center gap-1.5">
+          <span className="w-4 h-0.5 bg-indigo-500 inline-block" />
+          Forward DAG
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span className="w-4 h-0.5 border-t border-dashed border-amber-500 inline-block" />
+          Rejection Loop
+        </span>
+        <span className="flex items-center gap-1">
+          <ShieldCheck className="w-3.5 h-3.5 text-purple-400" />
+          CEO Gate
+        </span>
+      </div>
     </div>
   );
 };

@@ -102,7 +102,10 @@ export const TopBar: React.FC<TopBarProps> = ({
         </span>
       </div>
 
-      <nav className="flex items-center gap-1" aria-label="Main navigation">
+      <nav
+        className="flex items-center gap-1 overflow-x-auto no-scrollbar"
+        aria-label="Main navigation"
+      >
         {navItems.map((item) => {
           const active = activeView === item.id;
           return (
@@ -110,14 +113,15 @@ export const TopBar: React.FC<TopBarProps> = ({
               key={item.id}
               type="button"
               onClick={() => onSelectView(item.id)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+              title={item.label}
+              className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-medium transition-colors shrink-0 ${
                 active
                   ? 'bg-zinc-800 text-white'
                   : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900'
               }`}
             >
               {item.icon}
-              <span>{item.label}</span>
+              <span className="hidden md:inline">{item.label}</span>
             </button>
           );
         })}

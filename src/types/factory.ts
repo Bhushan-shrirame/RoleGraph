@@ -69,6 +69,7 @@ export interface RunLimits {
 
 export interface Factory {
   id: string;
+  ownerId?: string;
   name: string;
   description: string;
   defaultProvider: ProviderId;

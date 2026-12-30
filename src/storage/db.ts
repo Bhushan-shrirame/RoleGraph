@@ -83,10 +83,13 @@ export function resetDBCacheForTests(): void {
 
 // --- Factories ---
 
-export async function listFactories(): Promise<Factory[]> {
+export async function listFactories(ownerId?: string): Promise<Factory[]> {
   const db = await getDB();
   const all = await db.getAll('factories');
-  return all.sort((a, b) => b.updatedAt - a.updatedAt);
+  const scope = ownerId ?? 'guest';
+  return all
+    .filter((f) => (f.ownerId ?? 'guest') === scope)
+    .sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 export async function getFactory(id: string): Promise<Factory | undefined> {

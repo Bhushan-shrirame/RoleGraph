@@ -97,6 +97,14 @@ export function App() {
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => getActiveSessionUser());
   const [guestMode, setGuestMode] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3200);
+  }, []);
+
+  const ownerScope = currentUser?.id ?? 'guest';
   const [lockedByOtherTab, setLockedByOtherTab] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [terminalOutput, setTerminalOutput] = useState<string>('');
@@ -104,19 +112,19 @@ export function App() {
   const orchestratorRef = useRef<FactoryOrchestrator | null>(null);
   const runtimeRef = useRef<WorkspaceRuntime | null>(null);
 
-  // Initial load from IndexedDB
+  // Initial load & reload on ownerScope change from IndexedDB
   useEffect(() => {
     let mounted = true;
     (async () => {
-      let list = await listFactories();
+      let list = await listFactories(ownerScope);
       if (list.length === 0) {
-        const def = createDefaultFactory();
+        const def = { ...createDefaultFactory(), ownerId: ownerScope };
         await saveFactory(def);
         list = [def];
       }
       if (!mounted) return;
       setFactories(list);
-      const savedId = localStorage.getItem(ACTIVE_FACTORY_KEY);
+      const savedId = localStorage.getItem(`${ACTIVE_FACTORY_KEY}:${ownerScope}`);
       const targetId = list.some((f) => f.id === savedId) ? savedId! : list[0].id;
       setActiveFactoryId(targetId);
 
@@ -128,7 +136,7 @@ export function App() {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [ownerScope]);
 
   const activeFactory = useMemo(
     () => factories.find((f) => f.id === activeFactoryId) ?? factories[0] ?? null,
@@ -138,7 +146,7 @@ export function App() {
   // Load runs, logs, and artifacts whenever activeFactoryId changes
   useEffect(() => {
     if (!activeFactoryId) return;
-    localStorage.setItem(ACTIVE_FACTORY_KEY, activeFactoryId);
+    localStorage.setItem(`${ACTIVE_FACTORY_KEY}:${ownerScope}`, activeFactoryId);
     setLockedByOtherTab(isFactoryLockedByOtherTab(activeFactoryId));
 
     const unsub = subscribeToLockChanges((fid) => {
@@ -327,7 +335,7 @@ export function App() {
       }
     }
 
-    const newRun = createInitialRunState(activeFactory, projectIdea, mode);
+    const newRun = { ...createInitialRunState(activeFactory, projectIdea, mode), ownerId: ownerScope };
     await saveRun(newRun);
     void pruneOldRuns(activeFactory.id, 25);
     setActiveRun(newRun);
@@ -404,6 +412,32 @@ export function App() {
     await runtimeRef.current.runCommand(cmd, activeFactory?.limits.commandTimeoutMs ?? 30000);
   };
 
+  const handleBootAndRunWebContainer = async () => {
+    const appendTerm = (c: string) =>
+      setTerminalOutput((p) => (p + c).slice(-200_000));
+    const wc = new WebContainerWorkspaceRuntime(artifacts, undefined, {
+      onServerReady: (_port, url) => {
+        setPreviewUrl(url);
+        showToast('WebContainer dev server ready!');
+      },
+      onTerminalChunk: appendTerm,
+    });
+    const ok = await wc.init();
+    if (!ok) {
+      appendTerm('WebContainer requires Cross-Origin Isolation (COOP/COEP headers). Falling back to virtual runtime.\n');
+      const v = new VirtualWorkspaceRuntime(artifacts, undefined, appendTerm);
+      await v.runCommand('npm test', 30_000);
+      showToast('Ran in virtual workspace (COOP/COEP not active).');
+      return;
+    }
+    runtimeRef.current = wc;
+    showToast('WebContainer booted — running npm install...');
+    const installRes = await wc.runCommand('npm install', 60_000);
+    if (installRes.exitCode === 0) {
+      await wc.runCommand('npm test', 45_000);
+    }
+  };
+
   if (!activeFactory) {
     return (
       <div className="h-screen w-screen bg-zinc-950 text-zinc-400 flex items-center justify-center text-sm">
@@ -463,13 +497,14 @@ export function App() {
                 onCreateProject={async ({ projectIdea: idea, blueprintId, openTarget }) => {
                   const preset =
                     BLUEPRINT_PRESETS.find((b) => b.id === blueprintId) ?? BLUEPRINT_PRESETS[0];
-                  const newFactory = preset.create();
+                  const newFactory = { ...preset.create(), ownerId: ownerScope };
                   await saveFactory(newFactory);
                   setFactories((prev) => [newFactory, ...prev]);
                   setActiveFactoryId(newFactory.id);
                   setProjectIdea(idea);
                   setSelectedNodeId(null);
                   setActiveView(openTarget);
+                  showToast(`Created "${newFactory.name}"`);
                 }}
                 onSelectFactory={(fid, target) => {
                   setActiveFactoryId(fid);
@@ -545,6 +580,7 @@ export function App() {
             previewUrl={previewUrl}
             terminalOutput={terminalOutput}
             onRunCommand={handleRunTerminalCommand}
+            onBootAndRunWebContainer={handleBootAndRunWebContainer}
             onAddAnnotation={handleAddAnnotation}
           />
         )}
@@ -555,21 +591,28 @@ export function App() {
             activeFactory={activeFactory}
             onSelectFactory={(id) => setActiveFactoryId(id)}
             onCreateFactory={async () => {
-              const f = createDefaultFactory(`Factory ${factories.length + 1}`);
+              const f = {
+                ...createDefaultFactory(`Factory ${factories.length + 1}`),
+                ownerId: ownerScope,
+              };
               await saveFactory(f);
               setFactories((prev) => [f, ...prev]);
               setActiveFactoryId(f.id);
+              showToast(`Created "${f.name}"`);
             }}
             onCreateFromBlueprint={async (bpFactory) => {
-              await saveFactory(bpFactory);
-              setFactories((prev) => [bpFactory, ...prev]);
-              setActiveFactoryId(bpFactory.id);
+              const owned = { ...bpFactory, ownerId: ownerScope };
+              await saveFactory(owned);
+              setFactories((prev) => [owned, ...prev]);
+              setActiveFactoryId(owned.id);
               setActiveView('canvas');
+              showToast(`Created "${owned.name}"`);
             }}
             onDuplicateFactory={async (orig) => {
               const dup: Factory = {
                 ...structuredClone(orig),
                 id: crypto.randomUUID(),
+                ownerId: ownerScope,
                 name: `${orig.name} (Copy)`,
                 createdAt: Date.now(),
                 updatedAt: Date.now(),
@@ -577,6 +620,7 @@ export function App() {
               await saveFactory(dup);
               setFactories((prev) => [dup, ...prev]);
               setActiveFactoryId(dup.id);
+              showToast(`Duplicated "${orig.name}"`);
             }}
             onDeleteFactory={async (id) => {
               await deleteFactory(id);
@@ -599,6 +643,7 @@ export function App() {
               savePricingTable(next);
             }}
             onKeysChanged={() => setKeyVersion((v) => v + 1)}
+            ownerId={ownerScope}
             initialTab={dashboardTab}
           />
         )}
@@ -643,8 +688,19 @@ export function App() {
           setCurrentUser(user);
           setGuestMode(false);
           setShowAuthModal(false);
+          showToast(`Signed in as ${user.name}`);
         }}
       />
+
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-4 right-4 z-50 px-3.5 py-2 rounded-lg bg-zinc-900 border border-indigo-500/40 text-zinc-100 text-xs shadow-xl"
+        >
+          {toast}
+        </div>
+      )}
     </div>
   );
 }

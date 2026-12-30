@@ -39,7 +39,8 @@ export async function exportFactoryBundle(factory: Factory): Promise<RoleGraphEx
 }
 
 export async function importFactoryBundle(
-  bundle: RoleGraphExportBundle
+  bundle: RoleGraphExportBundle,
+  ownerId = 'guest'
 ): Promise<{ factory: Factory; importedRuns: number }> {
   if (!bundle || bundle.version !== 1 || !bundle.factory?.id || !Array.isArray(bundle.factory.nodes)) {
     throw new Error('Invalid RoleGraph export bundle format.');
@@ -49,6 +50,7 @@ export async function importFactoryBundle(
   const importedFactory: Factory = {
     ...bundle.factory,
     id: newFactoryId,
+    ownerId,
     name: `${bundle.factory.name} (Imported)`,
     createdAt: Date.now(),
     updatedAt: Date.now(),

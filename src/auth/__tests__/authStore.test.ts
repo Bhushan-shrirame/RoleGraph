@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { resetDBCacheForTests } from '../../storage/db';
+import { listFactories, resetDBCacheForTests, saveFactory } from '../../storage/db';
+import { createDefaultFactory } from '../../data/defaultBlueprint';
 import { getActiveSessionUser, loginUser, logoutUser, registerUser } from '../authStore';
 
 // Minimal localStorage polyfill for Node test environment
@@ -41,5 +42,22 @@ describe('Auth Store (WebCrypto PBKDF2 + IndexedDB)', () => {
 
     await expect(loginUser(email, 'wrong-password')).rejects.toThrow('Invalid email or password');
     await expect(registerUser('Dup', email, 'secret123')).rejects.toThrow('already exists');
+  });
+
+  it('isolates factories per ownerId in IndexedDB', async () => {
+    const fA = { ...createDefaultFactory('User A Factory'), ownerId: 'user-a' };
+    const fB = { ...createDefaultFactory('User B Factory'), ownerId: 'user-b' };
+    const fGuest = createDefaultFactory('Guest Factory');
+    await saveFactory(fA);
+    await saveFactory(fB);
+    await saveFactory(fGuest);
+
+    const listA = await listFactories('user-a');
+    const listB = await listFactories('user-b');
+    const listGuest = await listFactories('guest');
+
+    expect(listA.map((f) => f.name)).toEqual(['User A Factory']);
+    expect(listB.map((f) => f.name)).toEqual(['User B Factory']);
+    expect(listGuest.map((f) => f.name)).toEqual(['Guest Factory']);
   });
 });

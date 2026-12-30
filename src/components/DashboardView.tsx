@@ -56,6 +56,7 @@ interface DashboardViewProps {
   pricing: ModelPricing[];
   onUpdatePricing: (next: ModelPricing[]) => void;
   onKeysChanged: () => void;
+  ownerId?: string;
   initialTab?: 'factories' | 'connections';
 }
 
@@ -74,6 +75,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   pricing,
   onUpdatePricing,
   onKeysChanged,
+  ownerId = 'guest',
   initialTab = 'factories',
 }) => {
   const [tab, setTab] = useState<'factories' | 'connections'>(initialTab);
@@ -214,7 +216,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     try {
       const text = await file.text();
       const bundle = JSON.parse(text) as RoleGraphExportBundle;
-      const { factory, importedRuns } = await importFactoryBundle(bundle);
+      const { factory, importedRuns } = await importFactoryBundle(bundle, ownerId);
       onImportedFactory(factory);
       setImportStatus(`Imported "${factory.name}" with ${importedRuns} run(s).`);
     } catch (err) {
