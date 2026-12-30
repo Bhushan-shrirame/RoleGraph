@@ -43,6 +43,7 @@ import {
 } from './engine/orchestrator';
 import { TopBar, type AppView } from './components/TopBar';
 import { HomeView } from './components/HomeView';
+import { LandingPage } from './components/LandingPage';
 import { CeoInteractionModal, OnboardingModal } from './components/Modals';
 import { AuthModal } from './components/AuthModal';
 import { getActiveSessionUser, logoutUser, type AuthUser } from './auth/authStore';
@@ -95,6 +96,7 @@ export function App() {
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => getActiveSessionUser());
+  const [guestMode, setGuestMode] = useState(false);
   const [lockedByOtherTab, setLockedByOtherTab] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [terminalOutput, setTerminalOutput] = useState<string>('');
@@ -434,6 +436,8 @@ export function App() {
         onLogout={() => {
           logoutUser();
           setCurrentUser(null);
+          setGuestMode(false);
+          setActiveView('home');
         }}
         onOpenConnections={() => {
           setDashboardTab('connections');
@@ -449,34 +453,40 @@ export function App() {
             </div>
           }
         >
-          {activeView === 'home' && (
-          <HomeView
-            factories={factories}
-            runs={runs}
-            mode={mode}
-            onChangeMode={setMode}
-            onCreateProject={async ({ projectIdea: idea, blueprintId, openTarget }) => {
-              const preset =
-                BLUEPRINT_PRESETS.find((b) => b.id === blueprintId) ?? BLUEPRINT_PRESETS[0];
-              const newFactory = preset.create();
-              await saveFactory(newFactory);
-              setFactories((prev) => [newFactory, ...prev]);
-              setActiveFactoryId(newFactory.id);
-              setProjectIdea(idea);
-              setSelectedNodeId(null);
-              setActiveView(openTarget);
-            }}
-            onSelectFactory={(fid, target) => {
-              setActiveFactoryId(fid);
-              setSelectedNodeId(null);
-              setActiveView(target);
-            }}
-            onOpenConnections={() => {
-              setDashboardTab('connections');
-              setActiveView('dashboard');
-            }}
-          />
-        )}
+          {activeView === 'home' &&
+            (currentUser || guestMode ? (
+              <HomeView
+                factories={factories}
+                runs={runs}
+                mode={mode}
+                onChangeMode={setMode}
+                onCreateProject={async ({ projectIdea: idea, blueprintId, openTarget }) => {
+                  const preset =
+                    BLUEPRINT_PRESETS.find((b) => b.id === blueprintId) ?? BLUEPRINT_PRESETS[0];
+                  const newFactory = preset.create();
+                  await saveFactory(newFactory);
+                  setFactories((prev) => [newFactory, ...prev]);
+                  setActiveFactoryId(newFactory.id);
+                  setProjectIdea(idea);
+                  setSelectedNodeId(null);
+                  setActiveView(openTarget);
+                }}
+                onSelectFactory={(fid, target) => {
+                  setActiveFactoryId(fid);
+                  setSelectedNodeId(null);
+                  setActiveView(target);
+                }}
+                onOpenConnections={() => {
+                  setDashboardTab('connections');
+                  setActiveView('dashboard');
+                }}
+              />
+            ) : (
+              <LandingPage
+                onOpenAuth={() => setShowAuthModal(true)}
+                onContinueAsGuest={() => setGuestMode(true)}
+              />
+            ))}
 
         {activeView === 'canvas' && (
           <>
@@ -625,9 +635,13 @@ export function App() {
       />
       <AuthModal
         open={showAuthModal}
-        onClose={() => setShowAuthModal(false)}
+        onClose={() => {
+          setShowAuthModal(false);
+          setGuestMode(true);
+        }}
         onSuccess={(user) => {
           setCurrentUser(user);
+          setGuestMode(false);
           setShowAuthModal(false);
         }}
       />
