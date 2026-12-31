@@ -125,6 +125,14 @@ export class NativeWorkspaceRuntime implements WorkspaceRuntime {
     return false;
   }
 
+  requiresCommandApproval(): boolean {
+    return true;
+  }
+
+  getWorkspaceRoot(): string {
+    return this.rootPath;
+  }
+
   getPreviewUrl(): string | null {
     return null;
   }

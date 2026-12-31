@@ -682,7 +682,10 @@ export function App() {
             onStart={handleStartRun}
             onPause={() => orchestratorRef.current?.requestPause()}
             onResume={handleResumeRun}
-            onStop={() => orchestratorRef.current?.requestStop()}
+            onStop={() => {
+              orchestratorRef.current?.requestStop();
+              void getDesktopAPI()?.workspace.killAll();
+            }}
             onReset={handleResetRun}
           />
         )}
@@ -798,6 +801,9 @@ export function App() {
         onResolveLimit={(a) => void orchestratorRef.current?.resolveLimitReached(a)}
         onResolveModel={(p, m) =>
           void orchestratorRef.current?.resolveModelUnavailable(p, m)
+        }
+        onResolveCommand={(approved) =>
+          void orchestratorRef.current?.resolveCommandApproval(approved)
         }
       />
       <AuthModal

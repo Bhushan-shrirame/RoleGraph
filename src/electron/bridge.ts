@@ -27,6 +27,7 @@ export interface RoleGraphDesktopAPI {
       command: string,
       timeoutMs: number
     ) => Promise<{ exitCode: number; output: string }>;
+    killAll: () => Promise<void>;
     onTerminalChunk: (cb: (chunk: string) => void) => () => void;
   };
   notify: (title: string, body: string) => Promise<void>;

@@ -115,6 +115,7 @@ interface CeoInteractionModalProps {
   ) => void;
   onResolveLimit: (action: 'raise_cap' | 'stop') => void;
   onResolveModel: (provider: ProviderId, model: string) => void;
+  onResolveCommand?: (approved: boolean) => void;
 }
 
 export const CeoInteractionModal: React.FC<CeoInteractionModalProps> = ({
@@ -126,6 +127,7 @@ export const CeoInteractionModal: React.FC<CeoInteractionModalProps> = ({
   onResolveEscalation,
   onResolveLimit,
   onResolveModel,
+  onResolveCommand,
 }) => {
   const ref = useRef<HTMLDialogElement>(null);
   const [comment, setComment] = useState('');
@@ -354,6 +356,41 @@ export const CeoInteractionModal: React.FC<CeoInteractionModalProps> = ({
               className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium"
             >
               Switch Model & Resume
+            </button>
+          </div>
+        </div>
+      )}
+
+      {interaction?.type === 'command_approval' && onResolveCommand && (
+        <div className="flex flex-col gap-4">
+          <div className="flex items-center gap-2.5">
+            <ShieldAlert className="w-5 h-5 text-amber-400" />
+            <h1 id="ceo-modal-title" className="text-base font-semibold">
+              Approve Shell Command ({interaction.nodeName})
+            </h1>
+          </div>
+          <p className="text-xs text-zinc-400">
+            Review the exact command and working directory before executing on your machine:
+          </p>
+          <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-3 text-xs font-mono space-y-1.5">
+            <div className="text-zinc-400">cwd: {interaction.cwd}</div>
+            <div className="text-amber-300 break-all">$ {interaction.command}</div>
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => onResolveCommand(false)}
+              className="px-3.5 py-2 rounded-lg bg-rose-700 hover:bg-rose-600 text-white text-xs font-medium"
+            >
+              Deny
+            </button>
+            <button
+              type="button"
+              autoFocus
+              onClick={() => onResolveCommand(true)}
+              className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium"
+            >
+              Approve & Run
             </button>
           </div>
         </div>

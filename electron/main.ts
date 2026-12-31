@@ -1,20 +1,82 @@
-import { app, BrowserWindow, dialog, ipcMain, Notification, safeStorage } from 'electron';
-import { spawn } from 'node:child_process';
+import { app, BrowserWindow, dialog, ipcMain, Notification, safeStorage, type IpcMainInvokeEvent } from 'electron';
+import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
 import path from 'node:path';
 
 let mainWindow: BrowserWindow | null = null;
+const approvedWorkspaces = new Set<string>();
+const activeChildren = new Set<ChildProcess>();
+const MAX_EXEC_OUTPUT_BYTES = 256 * 1024;
+
+function assertTrustedSender(evt: IpcMainInvokeEvent): void {
+  const url = evt.senderFrame?.url ?? '';
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl && url.startsWith(devUrl)) return;
+  if (url.startsWith('file://')) return;
+  throw new Error(`Untrusted IPC sender blocked: ${url}`);
+}
+
+function assertApprovedWorkspace(workspaceRoot: string): string {
+  const realRoot = fsSync.realpathSync(path.resolve(workspaceRoot));
+  if (!approvedWorkspaces.has(realRoot)) {
+    throw new Error(`Unapproved workspace root blocked: ${workspaceRoot}`);
+  }
+  return realRoot;
+}
+
+function killProcessTree(child: ChildProcess): void {
+  if (!child.pid) return;
+  try {
+    if (process.platform !== 'win32') {
+      process.kill(-child.pid, 'SIGTERM');
+      setTimeout(() => {
+        try {
+          if (child.pid) process.kill(-child.pid, 'SIGKILL');
+        } catch {
+          // already exited
+        }
+      }, 1500);
+    } else {
+      child.kill('SIGTERM');
+    }
+  } catch {
+    // already exited
+  }
+}
+
+function buildScrubbedEnv(realRoot: string): NodeJS.ProcessEnv {
+  return {
+    PATH: process.env.PATH ?? '',
+    HOME: realRoot,
+    TMPDIR: realRoot,
+    TEMP: realRoot,
+    NODE_ENV: process.env.NODE_ENV ?? 'development',
+    CI: 'true',
+  };
+}
 
 function getUserDataFile(name: string): string {
   return path.join(app.getPath('userData'), name);
 }
 
 function resolveInsideWorkspace(workspaceRoot: string, relPath: string): string {
+  const realRoot = assertApprovedWorkspace(workspaceRoot);
   const cleanRel = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
-  const resolvedRoot = path.resolve(workspaceRoot);
-  const target = path.resolve(resolvedRoot, cleanRel);
-  if (target !== resolvedRoot && !target.startsWith(resolvedRoot + path.sep)) {
+  const target = path.resolve(realRoot, cleanRel);
+  if (target !== realRoot && !target.startsWith(realRoot + path.sep)) {
     throw new Error(`Path traversal blocked: ${relPath}`);
+  }
+  // Resolve existing ancestor to block symlink escapes
+  let probe = target;
+  while (!fsSync.existsSync(probe)) {
+    const parent = path.dirname(probe);
+    if (parent === probe) break;
+    probe = parent;
+  }
+  const realProbe = fsSync.realpathSync(probe);
+  if (realProbe !== realRoot && !realProbe.startsWith(realRoot + path.sep)) {
+    throw new Error(`Symlink escape blocked: ${relPath}`);
   }
   return target;
 }
@@ -116,23 +178,30 @@ ipcMain.handle('rolegraph:store-write', async (_evt, storeName: string, payload:
 
 // --- Native Workspace Filesystem & Shell Execution IPC ---
 
-ipcMain.handle('rolegraph:pick-folder', async () => {
+ipcMain.handle('rolegraph:pick-folder', async (evt) => {
+  assertTrustedSender(evt);
   const res = await dialog.showOpenDialog({
     properties: ['openDirectory', 'createDirectory'],
     title: 'Select Project Workspace Folder',
   });
   if (res.canceled || res.filePaths.length === 0) return null;
-  return res.filePaths[0];
+  const real = fsSync.realpathSync(res.filePaths[0]);
+  approvedWorkspaces.add(real);
+  return real;
 });
 
-ipcMain.handle('rolegraph:ensure-run-workspace', async (_evt, runId: string) => {
+ipcMain.handle('rolegraph:ensure-run-workspace', async (evt, runId: string) => {
+  assertTrustedSender(evt);
   const safeRunId = runId.replace(/[^a-z0-9_-]/gi, '');
   const dir = path.join(app.getPath('userData'), 'workspaces', safeRunId);
   await fs.mkdir(dir, { recursive: true });
-  return dir;
+  const real = fsSync.realpathSync(dir);
+  approvedWorkspaces.add(real);
+  return real;
 });
 
-ipcMain.handle('rolegraph:fs-read', async (_evt, workspaceRoot: string, relPath: string) => {
+ipcMain.handle('rolegraph:fs-read', async (evt, workspaceRoot: string, relPath: string) => {
+  assertTrustedSender(evt);
   try {
     const target = resolveInsideWorkspace(workspaceRoot, relPath);
     return await fs.readFile(target, 'utf-8');
@@ -143,7 +212,8 @@ ipcMain.handle('rolegraph:fs-read', async (_evt, workspaceRoot: string, relPath:
 
 ipcMain.handle(
   'rolegraph:fs-write',
-  async (_evt, workspaceRoot: string, relPath: string, content: string) => {
+  async (evt, workspaceRoot: string, relPath: string, content: string) => {
+    assertTrustedSender(evt);
     const target = resolveInsideWorkspace(workspaceRoot, relPath);
     await fs.mkdir(path.dirname(target), { recursive: true });
     await fs.writeFile(target, content, 'utf-8');
@@ -151,45 +221,69 @@ ipcMain.handle(
   }
 );
 
-ipcMain.handle('rolegraph:fs-list', async (_evt, workspaceRoot: string) => {
-  await fs.mkdir(workspaceRoot, { recursive: true });
-  return listFilesRecursive(workspaceRoot);
+ipcMain.handle('rolegraph:fs-list', async (evt, workspaceRoot: string) => {
+  assertTrustedSender(evt);
+  const realRoot = assertApprovedWorkspace(workspaceRoot);
+  return listFilesRecursive(realRoot);
+});
+
+ipcMain.handle('rolegraph:exec-kill', (evt) => {
+  assertTrustedSender(evt);
+  for (const child of activeChildren) {
+    killProcessTree(child);
+  }
+  activeChildren.clear();
 });
 
 ipcMain.handle(
   'rolegraph:exec',
-  async (_evt, workspaceRoot: string, command: string, timeoutMs: number) => {
-    await fs.mkdir(workspaceRoot, { recursive: true });
+  async (evt, workspaceRoot: string, command: string, timeoutMs: number) => {
+    assertTrustedSender(evt);
+    const realRoot = assertApprovedWorkspace(workspaceRoot);
+    const boundedTimeout = Math.min(Math.max(1000, timeoutMs || 30_000), 120_000);
+
     return new Promise<{ exitCode: number; output: string }>((resolve) => {
       const child = spawn(command, {
-        cwd: workspaceRoot,
+        cwd: realRoot,
         shell: true,
-        env: { ...process.env },
+        detached: process.platform !== 'win32',
+        env: buildScrubbedEnv(realRoot),
       });
+      activeChildren.add(child);
 
       let output = '';
+      let truncated = false;
       let settled = false;
 
       const sendChunk = (chunk: string) => {
-        output += chunk;
+        if (!truncated) {
+          if (output.length + chunk.length > MAX_EXEC_OUTPUT_BYTES) {
+            output += chunk.slice(0, MAX_EXEC_OUTPUT_BYTES - output.length) + '\n[Output truncated]\n';
+            truncated = true;
+          } else {
+            output += chunk;
+          }
+        }
         mainWindow?.webContents.send('rolegraph:terminal-chunk', chunk);
       };
 
-      child.stdout.on('data', (d: Buffer) => sendChunk(d.toString()));
-      child.stderr.on('data', (d: Buffer) => sendChunk(d.toString()));
+      child.stdout?.on('data', (d: Buffer) => sendChunk(d.toString()));
+      child.stderr?.on('data', (d: Buffer) => sendChunk(d.toString()));
 
       const timer = setTimeout(() => {
         if (settled) return;
         settled = true;
-        child.kill('SIGTERM');
-        sendChunk(`\n[Command timed out after ${timeoutMs}ms]\n`);
+        activeChildren.delete(child);
+        killProcessTree(child);
+        sendChunk(`\n[Command timed out after ${boundedTimeout}ms]\n`);
         resolve({ exitCode: 124, output });
-      }, timeoutMs);
+      }, boundedTimeout);
 
       child.on('close', (code) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        activeChildren.delete(child);
         resolve({ exitCode: code ?? 1, output });
       });
 
@@ -197,6 +291,7 @@ ipcMain.handle(
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        activeChildren.delete(child);
         sendChunk(`\n[Spawn error: ${err.message}]\n`);
         resolve({ exitCode: 1, output });
       });

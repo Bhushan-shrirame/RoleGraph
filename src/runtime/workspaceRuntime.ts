@@ -14,6 +14,9 @@ export interface WorkspaceRuntime {
   replaceAllFiles(files: ArtifactFile[]): Promise<void>;
   runCommand(command: string, timeoutMs: number): Promise<CommandResult>;
   isWebContainerActive(): boolean;
+  isSimulatedRuntime?(): boolean;
+  requiresCommandApproval?(): boolean;
+  getWorkspaceRoot?(): string;
   getPreviewUrl?(): string | null;
 }
 
@@ -84,6 +87,18 @@ export class VirtualWorkspaceRuntime implements WorkspaceRuntime {
 
   isWebContainerActive(): boolean {
     return false;
+  }
+
+  isSimulatedRuntime(): boolean {
+    return true;
+  }
+
+  requiresCommandApproval(): boolean {
+    return false;
+  }
+
+  getWorkspaceRoot(): string {
+    return '(virtual)';
   }
 
   getPreviewUrl(): string | null {

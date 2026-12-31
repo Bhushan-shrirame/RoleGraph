@@ -220,6 +220,8 @@ export class FactoryOrchestrator {
   private abortController = new AbortController();
   private pauseRequested = false;
   private rejectionFeedback: Record<string, VerdictIssue[]> = {};
+  private approvedCommands = new Set<string>();
+  private deniedCommands = new Set<string>();
 
   constructor(
     initialState: RunState,
@@ -605,6 +607,9 @@ export class FactoryOrchestrator {
           toolName: tc.name,
           content: resultStr,
         });
+        if (this.state.status !== 'running') {
+          return 'halted';
+        }
       }
     }
 
@@ -807,6 +812,29 @@ export class FactoryOrchestrator {
 
     if (tc.name === 'terminal' || tc.name === 'test_runner') {
       const cmd = String(tc.arguments.command || (tc.name === 'test_runner' ? 'npm test' : ''));
+      if (this.state.mode === 'live' && this.runtime.requiresCommandApproval?.()) {
+        const key = `${node.id}::${cmd}`;
+        if (this.deniedCommands.has(key)) {
+          return JSON.stringify({ error: `CEO denied command execution: "${cmd}"` });
+        }
+        if (!this.approvedCommands.has(key)) {
+          this.state.status = 'waiting_ceo';
+          this.state.nodeStatuses[node.id] = 'Waiting for CEO';
+          this.state.pendingInteraction = {
+            type: 'command_approval',
+            nodeId: node.id,
+            nodeName: node.name,
+            command: cmd,
+            cwd: this.runtime.getWorkspaceRoot?.() ?? '(workspace)',
+          };
+          this.log('gate', `Command approval requested by ${node.name}: "${cmd}"`, {
+            nodeId: node.id,
+            nodeName: node.name,
+          });
+          await this.checkpoint();
+          return JSON.stringify({ error: 'Awaiting CEO command approval.' });
+        }
+      }
       const res = await this.runtime.runCommand(
         cmd,
         this.state.factorySnapshot.limits.commandTimeoutMs
@@ -986,6 +1014,31 @@ export class FactoryOrchestrator {
     this.state.nodeStatuses[pending.nodeId] = 'Idle';
     this.state.pendingInteraction = null;
     this.log('gate', `CEO switched ${pending.nodeName} to ${provider}/${model}.`);
+    await this.checkpoint();
+    return this.run();
+  }
+
+  async resolveCommandApproval(approved: boolean): Promise<RunState> {
+    const pending = this.state.pendingInteraction;
+    if (!pending || pending.type !== 'command_approval') return this.state;
+
+    const key = `${pending.nodeId}::${pending.command}`;
+    if (approved) {
+      this.approvedCommands.add(key);
+      this.log('gate', `CEO approved command for ${pending.nodeName}: "${pending.command}"`, {
+        nodeId: pending.nodeId,
+        nodeName: pending.nodeName,
+      });
+    } else {
+      this.deniedCommands.add(key);
+      this.log('warn', `CEO denied command for ${pending.nodeName}: "${pending.command}"`, {
+        nodeId: pending.nodeId,
+        nodeName: pending.nodeName,
+      });
+    }
+    this.state.nodeStatuses[pending.nodeId] = 'Idle';
+    this.state.completedNodeIds = this.state.completedNodeIds.filter((id) => id !== pending.nodeId);
+    this.state.pendingInteraction = null;
     await this.checkpoint();
     return this.run();
   }

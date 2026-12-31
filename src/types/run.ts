@@ -81,6 +81,13 @@ export type PendingInteraction =
       provider: ProviderId;
       model: string;
       error: string;
+    }
+  | {
+      type: 'command_approval';
+      nodeId: string;
+      nodeName: string;
+      command: string;
+      cwd: string;
     };
 
 export type RunStatus =

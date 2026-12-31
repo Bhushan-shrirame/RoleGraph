@@ -29,6 +29,7 @@ export interface RoleGraphDesktopAPI {
       command: string,
       timeoutMs: number
     ) => Promise<{ exitCode: number; output: string }>;
+    killAll: () => Promise<void>;
     onTerminalChunk: (cb: (chunk: string) => void) => () => void;
   };
   notify: (title: string, body: string) => Promise<void>;
@@ -53,6 +54,7 @@ const api: RoleGraphDesktopAPI = {
       ipcRenderer.invoke('rolegraph:fs-write', root, relPath, content),
     listFiles: (root) => ipcRenderer.invoke('rolegraph:fs-list', root),
     exec: (root, cmd, timeoutMs) => ipcRenderer.invoke('rolegraph:exec', root, cmd, timeoutMs),
+    killAll: () => ipcRenderer.invoke('rolegraph:exec-kill'),
     onTerminalChunk: (cb) => {
       const handler = (_evt: Electron.IpcRendererEvent, chunk: string) => cb(chunk);
       ipcRenderer.on('rolegraph:terminal-chunk', handler);
