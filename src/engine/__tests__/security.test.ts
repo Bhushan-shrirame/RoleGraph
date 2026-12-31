@@ -203,3 +203,71 @@ describe('Issue 2: False QA Pass Prevention', () => {
     expect(resTamper.pendingInteraction?.type).toBe('ceo_gate');
   });
 });
+
+describe('Issue 4: Recovery Checkpoints & Cost Cap Persistence', () => {
+  it('checkpoints at Working/step transitions and preserves completed nodes & cost caps across crash/resume', async () => {
+    const factory = makeSingleSdeFactory();
+    factory.nodes.push({
+      id: 'docs',
+      name: 'Docs',
+      roleTitle: 'Docs',
+      category: 'docs',
+      avatar: 'DC',
+      color: '#60a5fa',
+      systemPrompt: 'Docs',
+      tools: ['file_write'],
+      inputs: ['src/app.ts'],
+      outputs: ['README.md'],
+      allowedWritePaths: ['README.md'],
+      maxRetries: 1,
+      ceoGateAfter: false,
+      position: { x: 200, y: 0 },
+    });
+    factory.edges.push({ id: 'e1', source: 'sde', target: 'docs', kind: 'forward' });
+    factory.limits.maxModelCalls = 2;
+
+    let sdeCalls = 0;
+    const runtime = new VirtualWorkspaceRuntime();
+    const adapter = makeAdapter((req) => {
+      if (req.system.includes('SDE')) {
+        sdeCalls++;
+        return [
+          { type: 'text', text: 'SDE done' },
+          { type: 'usage', tokensIn: 1000, tokensOut: 500 },
+          { type: 'done' },
+        ];
+      }
+      return [
+        { type: 'text', text: 'Docs done' },
+        { type: 'usage', tokensIn: 1000, tokensOut: 500 },
+        { type: 'done' },
+      ];
+    });
+
+    const checkpoints: Array<{ status: string; calls: number; cost: number }> = [];
+    let latestState = createInitialRunState(factory, 'Test', 'live');
+    const orch1 = new FactoryOrchestrator(latestState, runtime, () => adapter, DEFAULT_PRICING_TABLE, {
+      onCheckpoint: (s) => {
+        latestState = s;
+        checkpoints.push({ status: s.status, calls: s.totalModelCalls, cost: s.totalCostUsd });
+      },
+    });
+
+    // Request pause right after SDE completes by using maxModelCalls=2 and resuming
+    const completed = await orch1.run();
+    expect(completed.status).toBe('completed');
+    expect(checkpoints.length).toBeGreaterThanOrEqual(4);
+    expect(sdeCalls).toBe(1);
+
+    // Resume from checkpointed state with 1 call already used: cap should be preserved
+    const midState = createInitialRunState(factory, 'Test', 'live');
+    midState.completedNodeIds = ['sde'];
+    midState.nodeStatuses['sde'] = 'Completed';
+    midState.totalModelCalls = 2; // Already at cap!
+    const orch2 = new FactoryOrchestrator(midState, runtime, () => adapter, DEFAULT_PRICING_TABLE);
+    const capped = await orch2.run();
+    expect(capped.status).toBe('waiting_ceo');
+    expect(capped.pendingInteraction?.type).toBe('limit_reached');
+    expect(sdeCalls).toBe(1); // SDE was NOT re-executed
+  });
+});

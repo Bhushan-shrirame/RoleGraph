@@ -18,7 +18,7 @@ import {
   saveRun,
 } from './storage/db';
 import {
-  acquireFactoryRunLock,
+  acquireFactoryRunLockAsync,
   isFactoryLockedByOtherTab,
   releaseFactoryRunLock,
   renewFactoryRunLock,
@@ -294,7 +294,7 @@ export function App() {
 
   const launchOrchestrator = useCallback(
     async (runState: RunState, seedArtifacts: ArtifactFile[]) => {
-      if (!acquireFactoryRunLock(runState.factoryId, runState.id)) {
+      if (!(await acquireFactoryRunLockAsync(runState.factoryId, runState.id))) {
         setLockedByOtherTab(true);
         return;
       }

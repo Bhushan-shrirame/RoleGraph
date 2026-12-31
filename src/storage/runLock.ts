@@ -16,6 +16,8 @@ const channel =
     ? new BroadcastChannel('rolegraph-run-lock')
     : null;
 
+const activeWebLocks = new Map<string, () => void>();
+
 function readLock(factoryId: string): LockRecord | null {
   try {
     const raw = localStorage.getItem(`${LOCK_PREFIX}${factoryId}`);
@@ -54,7 +56,42 @@ export function renewFactoryRunLock(factoryId: string, runId: string): boolean {
   return acquireFactoryRunLock(factoryId, runId);
 }
 
+export async function acquireFactoryRunLockAsync(
+  factoryId: string,
+  runId: string
+): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.locks) {
+    if (activeWebLocks.has(factoryId)) return true;
+    let granted = false;
+    await new Promise<void>((resolveReady) => {
+      void navigator.locks.request(
+        `rolegraph-run-${factoryId}`,
+        { ifAvailable: true },
+        (lock) => {
+          if (!lock) {
+            granted = false;
+            resolveReady();
+            return Promise.resolve();
+          }
+          granted = true;
+          resolveReady();
+          return new Promise<void>((releaseLock) => {
+            activeWebLocks.set(factoryId, releaseLock);
+          });
+        }
+      );
+    });
+    if (!granted) return false;
+  }
+  return acquireFactoryRunLock(factoryId, runId);
+}
+
 export function releaseFactoryRunLock(factoryId: string): void {
+  const releaseWebLock = activeWebLocks.get(factoryId);
+  if (releaseWebLock) {
+    activeWebLocks.delete(factoryId);
+    releaseWebLock();
+  }
   const existing = readLock(factoryId);
   if (existing && existing.tabId !== TAB_ID) return;
   try {

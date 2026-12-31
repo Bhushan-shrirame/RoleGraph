@@ -509,7 +509,7 @@ export class FactoryOrchestrator {
       provider,
       model,
     });
-    this.emitState();
+    await this.checkpoint();
 
     const filesList = await this.runtime.listFiles();
     const guidance = this.state.ceoGuidance[node.id];
@@ -613,12 +613,14 @@ export class FactoryOrchestrator {
           nodeId: node.id,
           nodeName: node.name,
         });
+        await this.checkpoint();
         return 'halted';
       }
 
       finalAssistantText = stepText;
 
       if (toolCalls.length === 0) {
+        await this.checkpoint();
         break;
       }
 
@@ -633,9 +635,11 @@ export class FactoryOrchestrator {
           content: resultStr,
         });
         if (this.state.status !== 'running') {
+          await this.checkpoint();
           return 'halted';
         }
       }
+      await this.checkpoint();
     }
 
     // Handle Reviewing Nodes (strict JSON verdict)
