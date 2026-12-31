@@ -24,7 +24,7 @@ import {
   renewFactoryRunLock,
   subscribeToLockChanges,
 } from './storage/runLock';
-import { getNodeSessionKey, getSessionKey } from './llm/keyVault';
+import { getNodeSessionKey, getSessionKey, initDesktopVault } from './llm/keyVault';
 import { loadPricingTable, savePricingTable } from './llm/pricing';
 import { GeminiAdapter, runGeminiGroundedSearch } from './llm/geminiAdapter';
 import { ClaudeAdapter } from './llm/claudeAdapter';
@@ -36,6 +36,8 @@ import {
   WebContainerWorkspaceRuntime,
   type WorkspaceRuntime,
 } from './runtime/workspaceRuntime';
+import { NativeWorkspaceRuntime } from './runtime/nativeWorkspaceRuntime';
+import { getDesktopAPI, isElectronApp } from './electron/bridge';
 import {
   createInitialRunState,
   FactoryOrchestrator,
@@ -98,6 +100,7 @@ export function App() {
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => getActiveSessionUser());
   const [guestMode, setGuestMode] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [localWorkspacePath, setLocalWorkspacePath] = useState<string | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -112,10 +115,14 @@ export function App() {
   const orchestratorRef = useRef<FactoryOrchestrator | null>(null);
   const runtimeRef = useRef<WorkspaceRuntime | null>(null);
 
-  // Initial load & reload on ownerScope change from IndexedDB
+  // Initial load & reload on ownerScope change from IndexedDB / Electron store
   useEffect(() => {
     let mounted = true;
     (async () => {
+      const loadedDesktopVault = await initDesktopVault();
+      if (loadedDesktopVault && mounted) {
+        setKeyVersion((v) => v + 1);
+      }
       let list = await listFactories(ownerScope);
       if (list.length === 0) {
         const def = { ...createDefaultFactory(), ownerId: ownerScope };
@@ -241,7 +248,23 @@ export function App() {
             : next;
         });
       };
-      if (runState.mode === 'live' && typeof window !== 'undefined' && window.crossOriginIsolated) {
+      const desktop = getDesktopAPI();
+      if (runState.mode === 'live' && desktop) {
+        const wsRoot =
+          localWorkspacePath ?? (await desktop.workspace.ensureRunWorkspace(runState.id));
+        const nativeRt = new NativeWorkspaceRuntime(
+          wsRoot,
+          seedArtifacts,
+          onFileSaved,
+          onTerminalChunk
+        );
+        await nativeRt.init();
+        runtime = nativeRt;
+      } else if (
+        runState.mode === 'live' &&
+        typeof window !== 'undefined' &&
+        window.crossOriginIsolated
+      ) {
         const wcRuntime = new WebContainerWorkspaceRuntime(seedArtifacts, onFileSaved, {
           onServerReady: (_port, url) => setPreviewUrl(url),
           onTerminalChunk,
@@ -285,6 +308,15 @@ export function App() {
       const orch = new FactoryOrchestrator(runState, runtime, resolveAdapter, pricing, {
         onStateChange: (next) => {
           setActiveRun(next);
+          if (next.pendingInteraction && isElectronApp()) {
+            const title =
+              next.pendingInteraction.type === 'ceo_gate'
+                ? `CEO Gate: ${next.pendingInteraction.nodeName}`
+                : next.pendingInteraction.type === 'escalation'
+                  ? 'Escalation: Retry Limit Reached'
+                  : 'RoleGraph Needs Your Decision';
+            void getDesktopAPI()?.notify(title, 'Open RoleGraph to review and continue the run.');
+          }
           setRuns((prev) => {
             const idx = prev.findIndex((r) => r.id === next.id);
             if (idx === -1) return [next, ...prev];
@@ -555,6 +587,8 @@ export function App() {
             onChangeMode={setMode}
             initialArtifacts={initialArtifacts}
             onSetInitialArtifacts={setInitialArtifacts}
+            localWorkspacePath={localWorkspacePath}
+            onSelectLocalWorkspace={setLocalWorkspacePath}
             activeRun={activeRun}
             lockedByOtherTab={lockedByOtherTab}
             onStart={handleStartRun}

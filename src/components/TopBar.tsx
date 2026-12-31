@@ -14,6 +14,7 @@ import {
 import type { Factory } from '../types/factory';
 import type { RunState } from '../types/run';
 import type { AuthUser } from '../auth/authStore';
+import { isElectronApp } from '../electron/bridge';
 
 export type AppView = 'home' | 'canvas' | 'intake' | 'activity' | 'explorer' | 'dashboard';
 
@@ -100,6 +101,12 @@ export const TopBar: React.FC<TopBarProps> = ({
         >
           {mode === 'demo' ? 'Demo Mode (Simulated)' : 'Live BYOK'}
         </span>
+
+        {isElectronApp() && (
+          <span className="hidden 2xl:inline-flex shrink-0 whitespace-nowrap text-[11px] font-medium px-2 py-0.5 rounded-full border bg-indigo-500/10 text-indigo-300 border-indigo-500/30">
+            Desktop App
+          </span>
+        )}
       </div>
 
       <nav

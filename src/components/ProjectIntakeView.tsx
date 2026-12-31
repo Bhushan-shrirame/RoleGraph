@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   FileArchive,
+  FolderOpen,
   Github,
   Pause,
   Play,
@@ -11,6 +12,7 @@ import {
   Square,
   Upload,
 } from 'lucide-react';
+import { getDesktopAPI, isElectronApp } from '../electron/bridge';
 import type { Factory } from '../types/factory';
 import type { ArtifactFile, RunState } from '../types/run';
 import { validateFactoryGraph } from '../engine/graphValidator';
@@ -30,6 +32,8 @@ interface ProjectIntakeViewProps {
   onChangeMode: (mode: 'live' | 'demo') => void;
   initialArtifacts: ArtifactFile[];
   onSetInitialArtifacts: (files: ArtifactFile[]) => void;
+  localWorkspacePath?: string | null;
+  onSelectLocalWorkspace?: (path: string | null) => void;
   activeRun: RunState | null;
   lockedByOtherTab: boolean;
   onStart: () => void;
@@ -48,6 +52,8 @@ export const ProjectIntakeView: React.FC<ProjectIntakeViewProps> = ({
   onChangeMode,
   initialArtifacts,
   onSetInitialArtifacts,
+  localWorkspacePath,
+  onSelectLocalWorkspace,
   activeRun,
   lockedByOtherTab,
   onStart,
@@ -161,12 +167,47 @@ export const ProjectIntakeView: React.FC<ProjectIntakeViewProps> = ({
         </div>
       )}
 
-      {!coiSupported && mode === 'live' && (
+      {!coiSupported && !isElectronApp() && mode === 'live' && (
         <div className="flex items-center gap-2.5 p-3 rounded-lg bg-zinc-900 border border-zinc-700 text-zinc-300 text-xs">
           <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
           <span>
             Cross-Origin Isolation (COOP/COEP) is not active in this window; WebContainer execution will fall back to the virtual workspace.
           </span>
+        </div>
+      )}
+
+      {isElectronApp() && onSelectLocalWorkspace && (
+        <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-indigo-950/20 border border-indigo-500/30 text-xs">
+          <div className="flex items-center gap-2 min-w-0">
+            <FolderOpen className="w-4 h-4 text-indigo-400 shrink-0" />
+            <span className="text-zinc-300">
+              Native Workspace:{' '}
+              <span className="font-mono text-indigo-200">
+                {localWorkspacePath || 'Managed App Data Folder (default)'}
+              </span>
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={async () => {
+                const picked = await getDesktopAPI()?.workspace.pickFolder();
+                if (picked) onSelectLocalWorkspace(picked);
+              }}
+              className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium"
+            >
+              Select Local Folder
+            </button>
+            {localWorkspacePath && (
+              <button
+                type="button"
+                onClick={() => onSelectLocalWorkspace(null)}
+                className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300"
+              >
+                Use Default
+              </button>
+            )}
+          </div>
         </div>
       )}
 

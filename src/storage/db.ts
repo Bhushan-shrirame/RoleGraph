@@ -1,6 +1,7 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { Factory } from '../types/factory';
 import type { ArtifactFile, RunLogEntry, RunState } from '../types/run';
+import { getDesktopAPI } from '../electron/bridge';
 
 interface StoredArtifact extends ArtifactFile {
   id: string; // `${runId}::${path}`
@@ -81,9 +82,48 @@ export function resetDBCacheForTests(): void {
   dbPromise = null;
 }
 
+let hydratedFromDesktop = false;
+
+export async function hydrateDesktopStore(): Promise<void> {
+  if (hydratedFromDesktop) return;
+  const desktop = getDesktopAPI();
+  if (!desktop) return;
+  hydratedFromDesktop = true;
+
+  const db = await getDB();
+  const stores: Array<'factories' | 'runs' | 'logs' | 'artifacts' | 'users'> = [
+    'factories',
+    'runs',
+    'logs',
+    'artifacts',
+    'users',
+  ];
+  for (const name of stores) {
+    const data = (await desktop.store.read(name)) as Array<Record<string, unknown>> | null;
+    if (Array.isArray(data) && data.length > 0) {
+      const tx = db.transaction(name, 'readwrite');
+      for (const item of data) {
+        await tx.objectStore(name).put(item as never);
+      }
+      await tx.done;
+    }
+  }
+}
+
+export async function mirrorStoreToDesktop(
+  name: 'factories' | 'runs' | 'logs' | 'artifacts' | 'users'
+): Promise<void> {
+  const desktop = getDesktopAPI();
+  if (!desktop) return;
+  const db = await getDB();
+  const all = await db.getAll(name);
+  await desktop.store.write(name, all);
+}
+
 // --- Factories ---
 
 export async function listFactories(ownerId?: string): Promise<Factory[]> {
+  await hydrateDesktopStore();
   const db = await getDB();
   const all = await db.getAll('factories');
   const scope = ownerId ?? 'guest';
@@ -93,6 +133,7 @@ export async function listFactories(ownerId?: string): Promise<Factory[]> {
 }
 
 export async function getFactory(id: string): Promise<Factory | undefined> {
+  await hydrateDesktopStore();
   const db = await getDB();
   return db.get('factories', id);
 }
@@ -100,11 +141,13 @@ export async function getFactory(id: string): Promise<Factory | undefined> {
 export async function saveFactory(factory: Factory): Promise<void> {
   const db = await getDB();
   await db.put('factories', { ...factory, updatedAt: Date.now() });
+  void mirrorStoreToDesktop('factories');
 }
 
 export async function deleteFactory(id: string): Promise<void> {
   const db = await getDB();
   await db.delete('factories', id);
+  void mirrorStoreToDesktop('factories');
 }
 
 // --- Runs ---
@@ -129,6 +172,7 @@ export async function getRun(runId: string): Promise<RunState | undefined> {
 export async function saveRun(run: RunState): Promise<void> {
   const db = await getDB();
   await db.put('runs', run);
+  void mirrorStoreToDesktop('runs');
 }
 
 export async function deleteRunData(runId: string): Promise<void> {
@@ -153,6 +197,7 @@ export async function deleteRunData(runId: string): Promise<void> {
 export async function appendLog(entry: RunLogEntry): Promise<void> {
   const db = await getDB();
   await db.put('logs', entry);
+  void mirrorStoreToDesktop('logs');
 }
 
 export async function getLogsForRun(runId: string): Promise<RunLogEntry[]> {
@@ -171,6 +216,7 @@ export async function saveArtifact(runId: string, artifact: ArtifactFile): Promi
     runId,
   };
   await db.put('artifacts', stored);
+  void mirrorStoreToDesktop('artifacts');
 }
 
 export async function getArtifactsForRun(runId: string): Promise<ArtifactFile[]> {

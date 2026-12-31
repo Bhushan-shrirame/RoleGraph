@@ -1,4 +1,5 @@
 import type { ProviderId } from '../types/factory';
+import { getDesktopAPI } from '../electron/bridge';
 
 export type KeyProvider = Exclude<ProviderId, 'demo'>;
 
@@ -61,6 +62,36 @@ async function deriveAesKey(passphrase: string, salt: Uint8Array<ArrayBuffer>): 
   );
 }
 
+async function syncDesktopVault(): Promise<void> {
+  const desktop = getDesktopAPI();
+  if (!desktop) return;
+  try {
+    await desktop.vault.save({
+      providers: { ...sessionKeys } as Record<string, string>,
+      nodes: { ...nodeSessionKeys },
+    });
+  } catch {
+    // ignore
+  }
+}
+
+export async function initDesktopVault(): Promise<boolean> {
+  const desktop = getDesktopAPI();
+  if (!desktop) return false;
+  try {
+    const data = await desktop.vault.load();
+    for (const [k, v] of Object.entries(data.providers ?? {})) {
+      if (v) sessionKeys[k as KeyProvider] = v;
+    }
+    for (const [nid, v] of Object.entries(data.nodes ?? {})) {
+      if (v) nodeSessionKeys[nid] = v;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function setSessionKey(provider: KeyProvider, key: string): void {
   const trimmed = key.trim();
   if (trimmed) {
@@ -68,6 +99,7 @@ export function setSessionKey(provider: KeyProvider, key: string): void {
   } else {
     delete sessionKeys[provider];
   }
+  void syncDesktopVault();
 }
 
 export function getSessionKey(provider: KeyProvider): string | undefined {
@@ -76,6 +108,7 @@ export function getSessionKey(provider: KeyProvider): string | undefined {
 
 export function removeSessionKey(provider: KeyProvider): void {
   delete sessionKeys[provider];
+  void syncDesktopVault();
 }
 
 export function setNodeSessionKey(nodeId: string, key: string): void {
@@ -85,6 +118,7 @@ export function setNodeSessionKey(nodeId: string, key: string): void {
   } else {
     delete nodeSessionKeys[nodeId];
   }
+  void syncDesktopVault();
 }
 
 export function getNodeSessionKey(nodeId: string): string | undefined {
@@ -93,6 +127,7 @@ export function getNodeSessionKey(nodeId: string): string | undefined {
 
 export function removeNodeSessionKey(nodeId: string): void {
   delete nodeSessionKeys[nodeId];
+  void syncDesktopVault();
 }
 
 export function hasEncryptedSavedKeys(): boolean {

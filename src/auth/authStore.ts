@@ -1,4 +1,9 @@
-import { getDB, type StoredUser } from '../storage/db';
+import {
+  getDB,
+  hydrateDesktopStore,
+  mirrorStoreToDesktop,
+  type StoredUser,
+} from '../storage/db';
 
 export interface AuthUser {
   id: string;
@@ -82,6 +87,7 @@ export async function registerUser(
   if (!cleanEmail || !cleanEmail.includes('@')) throw new Error('Valid email is required.');
   if (password.length < 6) throw new Error('Password must be at least 6 characters.');
 
+  await hydrateDesktopStore();
   const db = await getDB();
   const existing = await db.getFromIndex('users', 'by-email', cleanEmail);
   if (existing) {
@@ -102,6 +108,7 @@ export async function registerUser(
   };
 
   await db.put('users', stored);
+  void mirrorStoreToDesktop('users');
   const session = toAuthUser(stored);
   saveSessionUser(session);
   return session;
@@ -113,6 +120,7 @@ export async function loginUser(email: string, password: string): Promise<AuthUs
     throw new Error('Email and password are required.');
   }
 
+  await hydrateDesktopStore();
   const db = await getDB();
   const stored = await db.getFromIndex('users', 'by-email', cleanEmail);
   if (!stored) {
