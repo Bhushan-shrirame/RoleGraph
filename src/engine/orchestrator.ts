@@ -16,6 +16,7 @@ import type {
 } from '../types/run';
 import type { WorkspaceRuntime } from '../runtime/workspaceRuntime';
 import { estimateCostUsd } from '../llm/pricing';
+import { redactSecrets } from '../llm/keyVault';
 import { getForwardEdges, validateFactoryGraph } from './graphValidator';
 import { checkWritePermission, normalizePath } from './permissions';
 import { parseStructuredVerdict } from './verdictParser';
@@ -296,8 +297,9 @@ export class FactoryOrchestrator {
       runId: this.state.id,
       timestamp: Date.now(),
       level,
-      message,
       ...extra,
+      message: redactSecrets(message),
+      detail: extra.detail ? redactSecrets(extra.detail) : extra.detail,
     };
     this.callbacks.onLog?.(entry);
   }
@@ -881,7 +883,8 @@ export class FactoryOrchestrator {
           }
         }
       }
-      await this.runtime.writeFile(rawPath, content, node.id);
+      const safeContent = redactSecrets(content);
+      await this.runtime.writeFile(rawPath, safeContent, node.id);
       this.log('tool', `${node.name} wrote ${normalizePath(rawPath)}`, {
         nodeId: node.id,
         nodeName: node.name,

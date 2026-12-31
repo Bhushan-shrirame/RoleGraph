@@ -1,7 +1,10 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { createInitialRunState, FactoryOrchestrator } from '../orchestrator';
 import { VirtualWorkspaceRuntime } from '../../runtime/workspaceRuntime';
 import { DEFAULT_PRICING_TABLE } from '../../llm/pricing';
+import { redactSecrets, removeSessionKey, setSessionKey } from '../../llm/keyVault';
+import { renderSafeMarkdownHtml } from '../../utils/sanitizeHtml';
 import type { Factory } from '../../types/factory';
 import type { GenerateRequest, LLMProviderAdapter, StreamEvent } from '../../types/llm';
 
@@ -269,5 +272,55 @@ describe('Issue 4: Recovery Checkpoints & Cost Cap Persistence', () => {
     expect(capped.status).toBe('waiting_ceo');
     expect(capped.pendingInteraction?.type).toBe('limit_reached');
     expect(sdeCalls).toBe(1); // SDE was NOT re-executed
+  });
+});
+
+describe('Issue 5: Secret Redaction & XSS Sanitization', () => {
+  it('redacts active API keys from logs and written artifacts', async () => {
+    setSessionKey('gemini', 'AIzaSySecretTestKey9999');
+    expect(redactSecrets('leaked AIzaSySecretTestKey9999 here')).toBe('leaked [REDACTED_KEY] here');
+
+    const factory = makeSingleSdeFactory();
+    const runtime = new VirtualWorkspaceRuntime();
+    const logs: string[] = [];
+    const adapter = makeAdapter((req) => {
+      const hasTool = req.messages.some((m) => m.role === 'tool');
+      if (!hasTool) {
+        return [
+          {
+            type: 'tool_call',
+            toolCall: {
+              id: 'w1',
+              name: 'file_write',
+              arguments: { path: 'src/app.ts', content: 'export const k = "AIzaSySecretTestKey9999";' },
+            },
+          },
+          { type: 'done' },
+        ];
+      }
+      return [{ type: 'text', text: 'Done' }, { type: 'done' }];
+    });
+
+    const orch = new FactoryOrchestrator(
+      createInitialRunState(factory, 'Test', 'live'),
+      runtime,
+      () => adapter,
+      DEFAULT_PRICING_TABLE,
+      { onLog: (e) => logs.push(e.message) }
+    );
+    await orch.run();
+    const written = await runtime.readFile('src/app.ts');
+    expect(written).not.toContain('AIzaSySecretTestKey9999');
+    expect(written).toContain('[REDACTED_KEY]');
+    expect(logs.join('\n')).not.toContain('AIzaSySecretTestKey9999');
+
+    removeSessionKey('gemini');
+  });
+
+  it('strips javascript: URIs and XSS payloads from rendered Markdown', () => {
+    const html = renderSafeMarkdownHtml('[click](javascript:alert(1)) <img src=x onerror=alert(2)> <script>alert(3)</script>');
+    expect(html).not.toContain('javascript:');
+    expect(html).not.toContain('onerror');
+    expect(html).not.toContain('<script');
   });
 });

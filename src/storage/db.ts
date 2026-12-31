@@ -103,22 +103,45 @@ export async function hydrateDesktopStore(): Promise<void> {
     const data = (await desktop.store.read(name)) as Array<Record<string, unknown>> | null;
     if (Array.isArray(data) && data.length > 0) {
       const tx = db.transaction(name, 'readwrite');
+      const os = tx.objectStore(name);
       for (const item of data) {
-        await tx.objectStore(name).put(item as never);
+        const key = item.id as string;
+        if (!key) continue;
+        const existing = (await os.get(key)) as Record<string, unknown> | undefined;
+        const itemTs = Number(item.updatedAt ?? item.startedAt ?? item.timestamp ?? item.createdAt ?? 0);
+        const existingTs = existing
+          ? Number(existing.updatedAt ?? existing.startedAt ?? existing.timestamp ?? existing.createdAt ?? 0)
+          : -1;
+        if (!existing || itemTs > existingTs) {
+          await os.put(item as never);
+        }
       }
       await tx.done;
     }
   }
 }
 
-export async function mirrorStoreToDesktop(
+const mirrorQueues = new Map<string, Promise<void>>();
+
+export function mirrorStoreToDesktop(
   name: 'factories' | 'runs' | 'logs' | 'artifacts' | 'users'
 ): Promise<void> {
   const desktop = getDesktopAPI();
-  if (!desktop) return;
-  const db = await getDB();
-  const all = await db.getAll(name);
-  await desktop.store.write(name, all);
+  if (!desktop) return Promise.resolve();
+  const prev = mirrorQueues.get(name) ?? Promise.resolve();
+  const next = prev
+    .catch(() => {})
+    .then(async () => {
+      const db = await getDB();
+      const all = await db.getAll(name);
+      await desktop.store.write(name, all);
+    });
+  mirrorQueues.set(name, next);
+  return next;
+}
+
+function isQuotaError(err: unknown): boolean {
+  return err instanceof DOMException && err.name === 'QuotaExceededError';
 }
 
 // --- Factories ---
@@ -172,7 +195,16 @@ export async function getRun(runId: string): Promise<RunState | undefined> {
 
 export async function saveRun(run: RunState): Promise<void> {
   const db = await getDB();
-  await db.put('runs', run);
+  try {
+    await db.put('runs', run);
+  } catch (err) {
+    if (isQuotaError(err)) {
+      await pruneOldRuns(run.factoryId, 10);
+      await db.put('runs', run);
+    } else {
+      throw err;
+    }
+  }
   void mirrorStoreToDesktop('runs');
 }
 

@@ -305,7 +305,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, onSuccess }
 
             <p className="text-[11px] text-zinc-500">
               Accounts are stored locally in your browser&apos;s IndexedDB using salted
-              PBKDF2-SHA256 hashes.
+              PBKDF2-SHA256 hashes for workspace organization—not a security boundary against local
+              device or DevTools access.
             </p>
 
             <div className="flex items-center justify-between gap-2 pt-2">

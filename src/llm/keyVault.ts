@@ -217,3 +217,17 @@ export function maskApiKey(key?: string): string {
   if (key.length <= 10) return '••••••••';
   return `${key.slice(0, 4)}••••••••${key.slice(-4)}`;
 }
+
+export function redactSecrets(text: string): string {
+  if (!text) return text;
+  let out = text;
+  const allSecrets = [
+    ...Object.values(sessionKeys),
+    ...Object.values(nodeSessionKeys),
+  ].filter((v): v is string => Boolean(v && v.length >= 6));
+
+  for (const secret of allSecrets) {
+    out = out.split(secret).join('[REDACTED_KEY]');
+  }
+  return out;
+}

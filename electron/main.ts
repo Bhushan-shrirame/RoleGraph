@@ -156,7 +156,8 @@ ipcMain.handle(
 
 // --- Native App Data Store IPC (Factories, Runs, Logs, Artifacts, Users) ---
 
-ipcMain.handle('rolegraph:store-read', async (_evt, storeName: string) => {
+ipcMain.handle('rolegraph:store-read', async (evt, storeName: string) => {
+  assertTrustedSender(evt);
   try {
     const safeName = storeName.replace(/[^a-z0-9_-]/gi, '');
     const raw = await fs.readFile(getUserDataFile(`store-${safeName}.json`), 'utf-8');
@@ -166,13 +167,13 @@ ipcMain.handle('rolegraph:store-read', async (_evt, storeName: string) => {
   }
 });
 
-ipcMain.handle('rolegraph:store-write', async (_evt, storeName: string, payload: unknown) => {
+ipcMain.handle('rolegraph:store-write', async (evt, storeName: string, payload: unknown) => {
+  assertTrustedSender(evt);
   const safeName = storeName.replace(/[^a-z0-9_-]/gi, '');
-  await fs.writeFile(
-    getUserDataFile(`store-${safeName}.json`),
-    JSON.stringify(payload),
-    'utf-8'
-  );
+  const finalPath = getUserDataFile(`store-${safeName}.json`);
+  const tmpPath = `${finalPath}.${process.pid}.${Date.now()}.tmp`;
+  await fs.writeFile(tmpPath, JSON.stringify(payload), 'utf-8');
+  await fs.rename(tmpPath, finalPath);
   return { ok: true };
 });
 
