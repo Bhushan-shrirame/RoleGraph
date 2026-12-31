@@ -12,6 +12,7 @@ export interface StoredUser {
   id: string;
   name: string;
   email: string;
+  provider?: 'local' | 'google' | 'github';
   salt: string;
   passwordHash: string;
   createdAt: number;

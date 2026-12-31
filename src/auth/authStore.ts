@@ -9,6 +9,7 @@ export interface AuthUser {
   id: string;
   name: string;
   email: string;
+  provider?: 'local' | 'google' | 'github';
   createdAt: number;
 }
 
@@ -54,7 +55,13 @@ async function hashPassword(password: string, salt: Uint8Array<ArrayBuffer>): Pr
 }
 
 function toAuthUser(u: StoredUser): AuthUser {
-  return { id: u.id, name: u.name, email: u.email, createdAt: u.createdAt };
+  return {
+    id: u.id,
+    name: u.name,
+    email: u.email,
+    provider: u.provider ?? 'local',
+    createdAt: u.createdAt,
+  };
 }
 
 export function getActiveSessionUser(): AuthUser | null {
@@ -140,4 +147,37 @@ export async function loginUser(email: string, password: string): Promise<AuthUs
 
 export function logoutUser(): void {
   saveSessionUser(null);
+}
+
+export async function loginWithOAuthProfile(
+  provider: 'google' | 'github',
+  profile: { name: string; email: string }
+): Promise<AuthUser> {
+  const cleanEmail = profile.email.trim().toLowerCase();
+  const cleanName = profile.name.trim() || cleanEmail.split('@')[0];
+  if (!cleanEmail || !cleanEmail.includes('@')) {
+    throw new Error('A valid email address is required.');
+  }
+
+  await hydrateDesktopStore();
+  const db = await getDB();
+  let stored = await db.getFromIndex('users', 'by-email', cleanEmail);
+
+  if (!stored) {
+    stored = {
+      id: crypto.randomUUID(),
+      name: cleanName,
+      email: cleanEmail,
+      provider,
+      salt: '',
+      passwordHash: '',
+      createdAt: Date.now(),
+    };
+    await db.put('users', stored);
+    void mirrorStoreToDesktop('users');
+  }
+
+  const session = toAuthUser(stored);
+  saveSessionUser(session);
+  return session;
 }

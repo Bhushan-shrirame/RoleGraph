@@ -2,7 +2,13 @@ import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { listFactories, resetDBCacheForTests, saveFactory } from '../../storage/db';
 import { createDefaultFactory } from '../../data/defaultBlueprint';
-import { getActiveSessionUser, loginUser, logoutUser, registerUser } from '../authStore';
+import {
+  getActiveSessionUser,
+  loginUser,
+  loginWithOAuthProfile,
+  logoutUser,
+  registerUser,
+} from '../authStore';
 
 // Minimal localStorage polyfill for Node test environment
 const memStorage: Record<string, string> = {};
@@ -59,5 +65,21 @@ describe('Auth Store (WebCrypto PBKDF2 + IndexedDB)', () => {
     expect(listA.map((f) => f.name)).toEqual(['User A Factory']);
     expect(listB.map((f) => f.name)).toEqual(['User B Factory']);
     expect(listGuest.map((f) => f.name)).toEqual(['Guest Factory']);
+  });
+
+  it('supports Google and GitHub OAuth profile sign-in', async () => {
+    const googleUser = await loginWithOAuthProfile('google', {
+      name: 'Grace Hopper',
+      email: 'grace@gmail.com',
+    });
+    expect(googleUser.provider).toBe('google');
+    expect(getActiveSessionUser()?.email).toBe('grace@gmail.com');
+
+    const ghUser = await loginWithOAuthProfile('github', {
+      name: 'octocat',
+      email: 'octocat@users.noreply.github.com',
+    });
+    expect(ghUser.provider).toBe('github');
+    expect(getActiveSessionUser()?.name).toBe('octocat');
   });
 });
