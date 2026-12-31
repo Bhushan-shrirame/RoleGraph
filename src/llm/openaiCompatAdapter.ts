@@ -7,11 +7,6 @@ import type {
 } from '../types/llm';
 import { fetchWithRetry, isAuthStatus, isRetryableStatus } from './retry';
 
-export interface OpenAICompatConfig {
-  baseUrl: string;
-  apiKey?: string;
-}
-
 const CONFIG_KEY = 'rolegraph:openaiCompatBaseUrl';
 
 export function getOpenAICompatBaseUrl(): string {

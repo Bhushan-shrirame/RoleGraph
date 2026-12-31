@@ -16,10 +16,6 @@ const channel =
     ? new BroadcastChannel('rolegraph-run-lock')
     : null;
 
-export function getCurrentTabId(): string {
-  return TAB_ID;
-}
-
 function readLock(factoryId: string): LockRecord | null {
   try {
     const raw = localStorage.getItem(`${LOCK_PREFIX}${factoryId}`);

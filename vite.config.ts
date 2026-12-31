@@ -10,7 +10,6 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks: {
-          react: ['react', 'react-dom'],
           xyflow: ['@xyflow/react'],
           utils: ['jszip', 'dompurify', 'marked', 'diff', 'idb'],
         },
