@@ -226,12 +226,45 @@ export function App() {
   const handleDeleteNode = useCallback(
     (nodeId: string) => {
       if (!activeFactory) return;
-      const nextNodes = activeFactory.nodes.filter((n) => n.id !== nodeId);
-      const nextEdges = activeFactory.edges.filter(
+      const nextNodes = activeFactory.nodes
+        .filter((n) => n.id !== nodeId)
+        .map((n) => ({
+          ...n,
+          rejectionTarget: n.rejectionTarget === nodeId ? undefined : n.rejectionTarget,
+          reportsTo: n.reportsTo === nodeId ? 'CEO' : n.reportsTo,
+        }));
+
+      const incomingParents = activeFactory.edges
+        .filter((e) => e.kind === 'forward' && e.target === nodeId)
+        .map((e) => e.source);
+      const outgoingChildren = activeFactory.edges
+        .filter((e) => e.kind === 'forward' && e.source === nodeId)
+        .map((e) => e.target);
+
+      const remainingEdges = activeFactory.edges.filter(
         (e) => e.source !== nodeId && e.target !== nodeId
       );
+
+      // Bridge parent -> child forward edges so removing an intermediate node keeps the pipeline connected
+      const bridged = [...remainingEdges];
+      for (const p of incomingParents) {
+        for (const c of outgoingChildren) {
+          if (
+            p !== c &&
+            !bridged.some((e) => e.kind === 'forward' && e.source === p && e.target === c)
+          ) {
+            bridged.push({
+              id: `e-${p}-${c}-${Date.now().toString(36)}`,
+              source: p,
+              target: c,
+              kind: 'forward',
+            });
+          }
+        }
+      }
+
       setSelectedNodeId(null);
-      void handleUpdateFactory({ ...activeFactory, nodes: nextNodes, edges: nextEdges });
+      void handleUpdateFactory({ ...activeFactory, nodes: nextNodes, edges: bridged });
     },
     [activeFactory, handleUpdateFactory]
   );

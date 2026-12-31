@@ -292,7 +292,11 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
       >
         <Background color="#27272a" gap={20} />
         <Controls />
-        <MiniMap nodeColor={(n) => (n.data as FactoryNodeData).node.color} />
+        <MiniMap
+          nodeColor={(n) =>
+            (n.data as FactoryNodeData | undefined)?.node?.color ?? '#6366f1'
+          }
+        />
       </ReactFlow>
 
       <div className="absolute bottom-3 left-14 z-10 hidden sm:flex items-center gap-3 px-3 py-1.5 rounded-lg bg-zinc-900/90 border border-zinc-800 text-[11px] text-zinc-400">
