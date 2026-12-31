@@ -19,6 +19,7 @@ interface HomeViewProps {
   mode: 'live' | 'demo';
   onChangeMode: (mode: 'live' | 'demo') => void;
   onCreateProject: (opts: {
+    projectName: string;
     projectIdea: string;
     blueprintId: string;
     openTarget: 'canvas' | 'intake';
@@ -36,6 +37,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onSelectFactory,
   onOpenConnections,
 }) => {
+  const [projectName, setProjectName] = useState('');
   const [idea, setIdea] = useState(
     'Build a clean TypeScript To-Do library ("TaskFlow") with add, toggle, remove, and Vitest unit tests.'
   );
@@ -47,6 +49,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     setCreating(true);
     try {
       await onCreateProject({
+        projectName: projectName.trim(),
         projectIdea: idea.trim(),
         blueprintId: selectedBlueprintId,
         openTarget,
@@ -115,8 +118,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
         <section className="rounded-2xl border border-zinc-800 bg-zinc-900/40 p-6 flex flex-col gap-6">
           <div className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
             <Sparkles className="w-4 h-4 text-indigo-400" />
-            1. Describe Your Project
+            1. Name &amp; Describe Your Project
           </div>
+
+          <input
+            type="text"
+            value={projectName}
+            onChange={(e) => setProjectName(e.target.value)}
+            placeholder="Project / Factory Name (optional, e.g. TaskFlow App)"
+            className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+          />
 
           <textarea
             rows={4}

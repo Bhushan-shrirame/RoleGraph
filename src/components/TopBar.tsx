@@ -84,13 +84,14 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         <select
           aria-label="Active Factory"
+          title="Switch Active Factory / Project"
           value={activeFactory.id}
           onChange={(e) => onSelectFactory(e.target.value)}
-          className="bg-zinc-900 border border-zinc-800 text-zinc-200 text-xs rounded-md px-2 py-1.5 max-w-[110px] sm:max-w-[170px] min-w-0 truncate focus:outline-none focus:ring-1 focus:ring-indigo-500"
+          className="bg-zinc-900 border border-zinc-800 text-zinc-200 text-xs rounded-md px-2 py-1.5 max-w-[130px] sm:max-w-[190px] min-w-0 truncate focus:outline-none focus:ring-1 focus:ring-indigo-500"
         >
           {factories.map((f) => (
             <option key={f.id} value={f.id}>
-              {f.name}
+              {f.name} ({f.nodes.length} nodes)
             </option>
           ))}
         </select>

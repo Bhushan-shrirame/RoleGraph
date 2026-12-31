@@ -541,10 +541,24 @@ export function App() {
                 runs={runs}
                 mode={mode}
                 onChangeMode={setMode}
-                onCreateProject={async ({ projectIdea: idea, blueprintId, openTarget }) => {
+                onCreateProject={async ({ projectName, projectIdea: idea, blueprintId, openTarget }) => {
                   const preset =
                     BLUEPRINT_PRESETS.find((b) => b.id === blueprintId) ?? BLUEPRINT_PRESETS[0];
-                  const newFactory = { ...preset.create(), ownerId: ownerScope };
+                  const baseFactory = preset.create();
+                  const derivedName =
+                    projectName ||
+                    idea
+                      .split(/\s+/)
+                      .slice(0, 4)
+                      .join(' ')
+                      .replace(/[^\w\s-]/g, '')
+                      .trim() ||
+                    baseFactory.name;
+                  const newFactory = {
+                    ...baseFactory,
+                    name: derivedName,
+                    ownerId: ownerScope,
+                  };
                   await saveFactory(newFactory);
                   setFactories((prev) => [newFactory, ...prev]);
                   setActiveFactoryId(newFactory.id);
