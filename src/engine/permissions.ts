@@ -6,21 +6,53 @@ export function normalizePath(rawPath: string): string {
 }
 
 export function isSafeRelativePath(rawPath: string): boolean {
+  if (!rawPath || rawPath.includes('\0')) return false;
   const norm = normalizePath(rawPath);
   if (!norm) return false;
-  if (norm.includes('..')) return false;
+  if (norm.split('/').some((seg) => seg === '..' || seg === '.')) return false;
   return true;
 }
 
 export function matchesAllowedPattern(filePath: string, pattern: string): boolean {
-  const normFile = normalizePath(filePath);
-  const normPat = normalizePath(pattern);
+  const normFile = normalizePath(filePath).toLowerCase();
+  const normPat = normalizePath(pattern).toLowerCase();
   if (!normFile || !normPat) return false;
   if (normFile === normPat) return true;
   if (pattern.endsWith('/')) {
     return normFile.startsWith(normPat);
   }
   return normFile.startsWith(`${normPat}/`);
+}
+
+export function validateTasksManifest(manifest: TasksManifest): {
+  valid: boolean;
+  conflicts: string[];
+} {
+  const conflicts: string[] = [];
+  const assignments: Array<{ owner: string; file: string }> = [];
+
+  for (const task of manifest.tasks ?? []) {
+    for (const f of task.files ?? []) {
+      const norm = normalizePath(f).toLowerCase();
+      if (!norm) continue;
+      for (const prev of assignments) {
+        if (prev.owner !== task.assigneeNodeId) {
+          if (
+            prev.file === norm ||
+            matchesAllowedPattern(norm, prev.file) ||
+            matchesAllowedPattern(prev.file, norm)
+          ) {
+            conflicts.push(
+              `File "${f}" assigned to "${task.assigneeNodeId}" overlaps with "${prev.file}" assigned to "${prev.owner}".`
+            );
+          }
+        }
+      }
+      assignments.push({ owner: task.assigneeNodeId, file: norm });
+    }
+  }
+
+  return { valid: conflicts.length === 0, conflicts };
 }
 
 export interface PermissionCheckResult {

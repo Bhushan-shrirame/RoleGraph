@@ -18,7 +18,11 @@ import type { WorkspaceRuntime } from '../runtime/workspaceRuntime';
 import { estimateCostUsd } from '../llm/pricing';
 import { redactSecrets } from '../llm/keyVault';
 import { getForwardEdges, validateFactoryGraph } from './graphValidator';
-import { checkWritePermission, normalizePath } from './permissions';
+import {
+  checkWritePermission,
+  normalizePath,
+  validateTasksManifest,
+} from './permissions';
 import { parseStructuredVerdict } from './verdictParser';
 
 export type AdapterResolver = (
@@ -248,6 +252,7 @@ export class FactoryOrchestrator {
   private deniedCommands = new Set<string>();
   private lastCommandOutput: Record<string, string> = {};
   private flaggedTestEdits: string[] = [];
+  private stagedWrites = new Map<string, Map<string, string>>();
 
   constructor(
     initialState: RunState,
@@ -422,8 +427,53 @@ export class FactoryOrchestrator {
       }
       await this.checkpoint();
 
-      // Execute ready nodes (supports parallel SDEs!)
+      // Execute ready nodes; when >1 run in parallel, stage writes in per-Node overlays and merge deterministically
+      const isParallelBatch = readyNodes.length > 1;
+      if (isParallelBatch) {
+        for (const n of readyNodes) {
+          this.stagedWrites.set(n.id, new Map());
+        }
+      }
+
       const results = await Promise.all(readyNodes.map((node) => this.executeNode(node)));
+
+      if (isParallelBatch) {
+        // Explicit deterministic merge across completed nodes in sorted node.id order
+        const seenPaths = new Map<string, string>();
+        const orderedNodes = [...readyNodes].sort((a, b) => a.id.localeCompare(b.id));
+        for (const n of orderedNodes) {
+          const writes = this.stagedWrites.get(n.id);
+          if (!writes || this.state.nodeStatuses[n.id] !== 'Completed') continue;
+          for (const [p] of writes) {
+            const lower = p.toLowerCase();
+            const prevOwner = seenPaths.get(lower);
+            if (prevOwner && prevOwner !== n.id) {
+              this.state.nodeStatuses[n.id] = 'Failed';
+              this.state.status = 'failed';
+              this.log(
+                'error',
+                `Parallel merge conflict on "${p}" between "${prevOwner}" and "${n.id}".`,
+                { nodeId: n.id, nodeName: n.name }
+              );
+              await this.checkpoint();
+              return this.state;
+            }
+            seenPaths.set(lower, n.id);
+          }
+        }
+
+        for (const n of orderedNodes) {
+          const writes = this.stagedWrites.get(n.id);
+          this.stagedWrites.delete(n.id);
+          if (!writes || this.state.nodeStatuses[n.id] !== 'Completed') continue;
+          for (const [p, content] of writes.entries()) {
+            await this.runtime.writeFile(p, content, n.id);
+          }
+          this.state.nodeSnapshots ??= {};
+          this.state.nodeSnapshots[n.id] = structuredClone(this.runtime.getArtifacts());
+        }
+        await this.checkpoint();
+      }
 
       // If any node paused for CEO gate, escalation, limit, or error, stop advancing
       if (this.state.status !== 'running') {
@@ -845,12 +895,14 @@ export class FactoryOrchestrator {
 
     if (tc.name === 'file_read') {
       const rawPath = String(tc.arguments.path ?? '');
-      const content = await this.runtime.readFile(rawPath);
+      const normRead = normalizePath(rawPath);
+      const staged = this.stagedWrites.get(node.id)?.get(normRead);
+      const content = staged !== undefined ? staged : await this.runtime.readFile(rawPath);
       this.log('tool', `${node.name} read ${rawPath}`, { nodeId: node.id, nodeName: node.name });
       if (content === null) {
         return JSON.stringify({ error: `File not found: ${rawPath}` });
       }
-      return `<untrusted_data path="${normalizePath(rawPath)}">\n${content}\n</untrusted_data>`;
+      return `<untrusted_data path="${normRead}">\n${content}\n</untrusted_data>`;
     }
 
     if (tc.name === 'file_write') {
@@ -863,6 +915,19 @@ export class FactoryOrchestrator {
         return JSON.stringify({ error: perm.reason });
       }
       const normWritePath = normalizePath(rawPath);
+      if (normWritePath.toLowerCase() === 'tasks.json') {
+        try {
+          const parsedManifest = JSON.parse(content) as TasksManifest;
+          const validation = validateTasksManifest(parsedManifest);
+          if (!validation.valid) {
+            const msg = `Invalid tasks.json: ${validation.conflicts[0]}`;
+            this.log('warn', msg, { nodeId: node.id, nodeName: node.name });
+            return JSON.stringify({ error: msg });
+          }
+        } catch {
+          // ignore non-JSON
+        }
+      }
       const existingContent = await this.runtime.readFile(normWritePath);
       if (this.state.mode === 'live' && existingContent !== null) {
         if (isTestOrConfigPath(normWritePath)) {
@@ -884,12 +949,17 @@ export class FactoryOrchestrator {
         }
       }
       const safeContent = redactSecrets(content);
-      await this.runtime.writeFile(rawPath, safeContent, node.id);
-      this.log('tool', `${node.name} wrote ${normalizePath(rawPath)}`, {
+      const nodeStage = this.stagedWrites.get(node.id);
+      if (nodeStage) {
+        nodeStage.set(normWritePath, safeContent);
+      } else {
+        await this.runtime.writeFile(rawPath, safeContent, node.id);
+      }
+      this.log('tool', `${node.name} wrote ${normWritePath}`, {
         nodeId: node.id,
         nodeName: node.name,
       });
-      return JSON.stringify({ ok: true, path: normalizePath(rawPath) });
+      return JSON.stringify({ ok: true, path: normWritePath });
     }
 
     if (tc.name === 'terminal' || tc.name === 'test_runner') {

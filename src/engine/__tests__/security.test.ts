@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { createInitialRunState, FactoryOrchestrator } from '../orchestrator';
+import { checkWritePermission, validateTasksManifest } from '../permissions';
 import { VirtualWorkspaceRuntime } from '../../runtime/workspaceRuntime';
 import { DEFAULT_PRICING_TABLE } from '../../llm/pricing';
 import { redactSecrets, removeSessionKey, setSessionKey } from '../../llm/keyVault';
@@ -322,5 +323,207 @@ describe('Issue 5: Secret Redaction & XSS Sanitization', () => {
     expect(html).not.toContain('javascript:');
     expect(html).not.toContain('onerror');
     expect(html).not.toContain('<script');
+  });
+});
+
+describe('Issue 6: Parallel SDE Isolation, Case & Tasks Ownership', () => {
+  it('enforces case-insensitive paths and rejects overlapping tasks.json assignments', () => {
+    const factory = makeSingleSdeFactory();
+    factory.nodes[0].allowedWritePaths = ['src/api/'];
+    expect(checkWritePermission('SRC/API/users.ts', factory.nodes[0]).allowed).toBe(true);
+    expect(checkWritePermission('SRC/UI/Button.tsx', factory.nodes[0]).allowed).toBe(false);
+    expect(checkWritePermission('src/api/\0evil.ts', factory.nodes[0]).allowed).toBe(false);
+
+    const badManifest = validateTasksManifest({
+      tasks: [
+        { id: '1', title: 'FE', assigneeNodeId: 'sde-fe', files: ['src/shared/types.ts'] },
+        { id: '2', title: 'BE', assigneeNodeId: 'sde-be', files: ['SRC/SHARED/'] },
+      ],
+    });
+    expect(badManifest.valid).toBe(false);
+    expect(badManifest.conflicts.length).toBeGreaterThan(0);
+  });
+
+  it('isolates parallel SDE writes and merges deterministically without partial failure leakage', async () => {
+    const factory = makeSingleSdeFactory();
+    factory.nodes = [
+      {
+        id: 'arch',
+        name: 'Arch',
+        roleTitle: 'Arch',
+        category: 'architect',
+        avatar: 'AR',
+        color: '#a78bfa',
+        systemPrompt: 'Arch',
+        tools: [],
+        inputs: ['project_idea'],
+        outputs: ['docs/arch.md'],
+        allowedWritePaths: ['docs/arch.md'],
+        maxRetries: 1,
+        ceoGateAfter: false,
+        position: { x: 0, y: 60 },
+      },
+      {
+        id: 'sde-fe',
+        name: 'SDE FE',
+        roleTitle: 'FE',
+        category: 'sde',
+        avatar: 'FE',
+        color: '#38bdf8',
+        systemPrompt: 'FE',
+        tools: ['file_write'],
+        inputs: ['docs/arch.md'],
+        outputs: ['src/ui/App.tsx'],
+        allowedWritePaths: ['src/ui/'],
+        maxRetries: 1,
+        ceoGateAfter: false,
+        position: { x: 200, y: 0 },
+      },
+      {
+        id: 'sde-be',
+        name: 'SDE BE',
+        roleTitle: 'BE',
+        category: 'sde',
+        avatar: 'BE',
+        color: '#34d399',
+        systemPrompt: 'BE',
+        tools: ['file_write'],
+        inputs: ['docs/arch.md'],
+        outputs: ['src/api/server.ts'],
+        allowedWritePaths: ['src/api/'],
+        maxRetries: 1,
+        ceoGateAfter: false,
+        position: { x: 200, y: 120 },
+      },
+    ];
+    factory.edges = [
+      { id: 'e1', source: 'arch', target: 'sde-fe', kind: 'forward' },
+      { id: 'e2', source: 'arch', target: 'sde-be', kind: 'forward' },
+    ];
+
+    const runtime = new VirtualWorkspaceRuntime();
+    const adapter = makeAdapter((req) => {
+      const hasTool = req.messages.some((m) => m.role === 'tool');
+      if (req.system.startsWith('FE')) {
+        if (!hasTool) {
+          return [
+            { type: 'tool_call', toolCall: { id: 'fe1', name: 'file_write', arguments: { path: 'src/ui/App.tsx', content: 'export const App = () => null;' } } },
+            { type: 'done' },
+          ];
+        }
+        return [{ type: 'text', text: 'FE done' }, { type: 'done' }];
+      }
+      // BE fails with an error after attempting a write -> must NOT merge BE's partial write
+      if (!hasTool) {
+        return [
+          { type: 'tool_call', toolCall: { id: 'be1', name: 'file_write', arguments: { path: 'src/api/server.ts', content: 'partial' } } },
+          { type: 'done' },
+        ];
+      }
+      return [{ type: 'error', error: 'BE crashed' }];
+    });
+
+    const orch = new FactoryOrchestrator(
+      createInitialRunState(factory, 'Parallel test', 'live'),
+      runtime,
+      () => adapter,
+      DEFAULT_PRICING_TABLE
+    );
+    const res = await orch.run();
+    expect(res.status).toBe('failed');
+    // BE failed so its partial write was NEVER merged into workspace
+    expect(await runtime.readFile('src/api/server.ts')).toBeNull();
+  });
+
+  it('merges parallel SDE writes deterministically when both succeed', async () => {
+    const factory = makeSingleSdeFactory();
+    factory.nodes = [
+      {
+        id: 'arch',
+        name: 'Arch',
+        roleTitle: 'Arch',
+        category: 'architect',
+        avatar: 'AR',
+        color: '#a78bfa',
+        systemPrompt: 'Arch',
+        tools: [],
+        inputs: ['project_idea'],
+        outputs: ['docs/arch.md'],
+        allowedWritePaths: ['docs/arch.md'],
+        maxRetries: 1,
+        ceoGateAfter: false,
+        position: { x: 0, y: 60 },
+      },
+      {
+        id: 'sde-fe',
+        name: 'SDE FE',
+        roleTitle: 'FE',
+        category: 'sde',
+        avatar: 'FE',
+        color: '#38bdf8',
+        systemPrompt: 'FE',
+        tools: ['file_write'],
+        inputs: ['docs/arch.md'],
+        outputs: ['src/ui/App.tsx'],
+        allowedWritePaths: ['src/ui/'],
+        maxRetries: 1,
+        ceoGateAfter: false,
+        position: { x: 200, y: 0 },
+      },
+      {
+        id: 'sde-be',
+        name: 'SDE BE',
+        roleTitle: 'BE',
+        category: 'sde',
+        avatar: 'BE',
+        color: '#34d399',
+        systemPrompt: 'BE',
+        tools: ['file_write'],
+        inputs: ['docs/arch.md'],
+        outputs: ['src/api/server.ts'],
+        allowedWritePaths: ['src/api/'],
+        maxRetries: 1,
+        ceoGateAfter: false,
+        position: { x: 200, y: 120 },
+      },
+    ];
+    factory.edges = [
+      { id: 'e1', source: 'arch', target: 'sde-fe', kind: 'forward' },
+      { id: 'e2', source: 'arch', target: 'sde-be', kind: 'forward' },
+    ];
+
+    const runtime = new VirtualWorkspaceRuntime();
+    const adapter = makeAdapter((req) => {
+      const hasTool = req.messages.some((m) => m.role === 'tool');
+      if (req.system.startsWith('FE')) {
+        if (!hasTool) {
+          return [
+            { type: 'tool_call', toolCall: { id: 'fe1', name: 'file_write', arguments: { path: 'src/ui/App.tsx', content: 'export const App = () => null;' } } },
+            { type: 'done' },
+          ];
+        }
+        return [{ type: 'text', text: 'FE done' }, { type: 'done' }];
+      }
+      if (!hasTool) {
+        return [
+          { type: 'tool_call', toolCall: { id: 'be1', name: 'file_write', arguments: { path: 'src/api/server.ts', content: 'export const ok = true;' } } },
+          { type: 'done' },
+        ];
+      }
+      return [{ type: 'text', text: 'BE done' }, { type: 'done' }];
+    });
+
+    const orch = new FactoryOrchestrator(
+      createInitialRunState(factory, 'Parallel merge test', 'live'),
+      runtime,
+      () => adapter,
+      DEFAULT_PRICING_TABLE
+    );
+    const res = await orch.run();
+    expect(res.status).toBe('completed');
+    expect(await runtime.readFile('src/ui/App.tsx')).toContain('App');
+    expect(await runtime.readFile('src/api/server.ts')).toContain('ok = true');
+    expect(res.nodeSnapshots?.['sde-be']?.some((a) => a.path === 'src/api/server.ts')).toBe(true);
+    expect(res.nodeSnapshots?.['sde-fe']?.some((a) => a.path === 'src/ui/App.tsx')).toBe(true);
   });
 });
