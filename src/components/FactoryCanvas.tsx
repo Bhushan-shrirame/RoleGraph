@@ -271,9 +271,47 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
         </select>
 
         {!validation.valid && (
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-rose-950/90 border border-rose-500/40 text-rose-200 text-xs max-w-md">
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-rose-950/90 border border-rose-500/40 text-rose-200 text-xs max-w-xl">
             <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
             <span className="truncate">{validation.errors[0]?.message}</span>
+            {validation.errors.some(
+              (e) => e.code === 'MISSING_PRODUCER' || e.code === 'INVALID_REJECTION_TARGET'
+            ) && (
+              <button
+                type="button"
+                onClick={() => {
+                  const missingByNode = new Map<string, Set<string>>();
+                  const invalidRejNodes = new Set<string>();
+                  for (const err of validation.errors) {
+                    if (err.code === 'MISSING_PRODUCER' && err.nodeId) {
+                      const m = err.message.match(/requires input "([^"]+)"/);
+                      if (m?.[1]) {
+                        if (!missingByNode.has(err.nodeId)) {
+                          missingByNode.set(err.nodeId, new Set());
+                        }
+                        missingByNode.get(err.nodeId)!.add(m[1]);
+                      }
+                    }
+                    if (err.code === 'INVALID_REJECTION_TARGET' && err.nodeId) {
+                      invalidRejNodes.add(err.nodeId);
+                    }
+                  }
+                  const fixedNodes = factory.nodes.map((n) => ({
+                    ...n,
+                    inputs: n.inputs.filter((inp) => !missingByNode.get(n.id)?.has(inp)),
+                    rejectionTarget: invalidRejNodes.has(n.id) ? undefined : n.rejectionTarget,
+                  }));
+                  const nodeIds = new Set(fixedNodes.map((n) => n.id));
+                  const fixedEdges = factory.edges.filter(
+                    (e) => nodeIds.has(e.source) && nodeIds.has(e.target)
+                  );
+                  onUpdateFactory({ ...factory, nodes: fixedNodes, edges: fixedEdges });
+                }}
+                className="ml-1 px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-medium shrink-0"
+              >
+                Auto-Fix
+              </button>
+            )}
           </div>
         )}
       </div>
