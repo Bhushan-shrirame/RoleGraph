@@ -226,13 +226,36 @@ export function App() {
   const handleDeleteNode = useCallback(
     (nodeId: string) => {
       if (!activeFactory) return;
-      const nextNodes = activeFactory.nodes
-        .filter((n) => n.id !== nodeId)
-        .map((n) => ({
-          ...n,
-          rejectionTarget: n.rejectionTarget === nodeId ? undefined : n.rejectionTarget,
-          reportsTo: n.reportsTo === nodeId ? 'CEO' : n.reportsTo,
-        }));
+      const deletedNode = activeFactory.nodes.find((n) => n.id === nodeId);
+      const remainingNodes = activeFactory.nodes.filter((n) => n.id !== nodeId);
+
+      // Determine which outputs are no longer produced by any remaining node
+      const stillProduced = new Set<string>();
+      for (const rn of remainingNodes) {
+        for (const o of rn.outputs) stillProduced.add(o.replace(/^\.\//, '').replace(/\/$/, ''));
+        for (const w of rn.allowedWritePaths) {
+          stillProduced.add(w.replace(/^\.\//, '').replace(/\/$/, ''));
+        }
+      }
+      const deletedExclusiveOutputs = new Set<string>();
+      if (deletedNode) {
+        for (const o of deletedNode.outputs) {
+          const norm = o.replace(/^\.\//, '').replace(/\/$/, '');
+          const coveredByRemaining = Array.from(stillProduced).some(
+            (p) => p === norm || p.startsWith(`${norm}/`) || norm.startsWith(`${p}/`)
+          );
+          if (!coveredByRemaining) deletedExclusiveOutputs.add(norm);
+        }
+      }
+
+      const nextNodes = remainingNodes.map((n) => ({
+        ...n,
+        rejectionTarget: n.rejectionTarget === nodeId ? undefined : n.rejectionTarget,
+        reportsTo: n.reportsTo === nodeId ? 'CEO' : n.reportsTo,
+        inputs: n.inputs.filter(
+          (inp) => !deletedExclusiveOutputs.has(inp.replace(/^\.\//, '').replace(/\/$/, ''))
+        ),
+      }));
 
       const incomingParents = activeFactory.edges
         .filter((e) => e.kind === 'forward' && e.target === nodeId)
