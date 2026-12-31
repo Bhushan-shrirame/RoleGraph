@@ -34,6 +34,29 @@ export interface OrchestratorCallbacks {
   webSearchFn?: (query: string) => Promise<string>;
 }
 
+function countExecutedTests(output: string): number | null {
+  // Vitest: "Tests  3 passed (3)" or Jest: "Tests: 3 passed, 3 total" or Mocha: "3 passing"
+  const vitestMatch = output.match(/Tests\s+(\d+)\s+passed/i);
+  if (vitestMatch) return Number(vitestMatch[1]);
+  const jestMatch = output.match(/Tests:\s+(?:.*?)(\d+)\s+passed/i);
+  if (jestMatch) return Number(jestMatch[1]);
+  const mochaMatch = output.match(/(\d+)\s+passing/i);
+  if (mochaMatch) return Number(mochaMatch[1]);
+  if (/no test files found|0 passed|0 tests/i.test(output)) return 0;
+  return null;
+}
+
+function isTestOrConfigPath(normPath: string): boolean {
+  const lower = normPath.toLowerCase();
+  return (
+    lower.startsWith('tests/') ||
+    lower.includes('.test.') ||
+    lower.includes('.spec.') ||
+    /^vitest\.config\./.test(lower) ||
+    /^jest\.config\./.test(lower)
+  );
+}
+
 const TOOL_SPECS: Record<ToolName, ToolSpec> = {
   file_read: {
     name: 'file_read',
@@ -222,6 +245,8 @@ export class FactoryOrchestrator {
   private rejectionFeedback: Record<string, VerdictIssue[]> = {};
   private approvedCommands = new Set<string>();
   private deniedCommands = new Set<string>();
+  private lastCommandOutput: Record<string, string> = {};
+  private flaggedTestEdits: string[] = [];
 
   constructor(
     initialState: RunState,
@@ -665,6 +690,16 @@ export class FactoryOrchestrator {
 
       // QA & Release Manager must base verdicts on real command exit codes
       if (node.requiresCommandVerification && verdict.verdict === 'approve') {
+        if (this.state.mode === 'live' && this.runtime.isSimulatedRuntime?.()) {
+          this.state.nodeStatuses[node.id] = 'Failed';
+          this.state.status = 'failed';
+          this.log(
+            'error',
+            `${node.name} cannot approve in Live mode using simulated VirtualWorkspaceRuntime.`,
+            { nodeId: node.id, nodeName: node.name }
+          );
+          return 'halted';
+        }
         const lastExit = this.state.lastCommandExitCode[node.id];
         if (lastExit === undefined || lastExit !== 0) {
           this.state.nodeStatuses[node.id] = 'Failed';
@@ -675,6 +710,19 @@ export class FactoryOrchestrator {
             { nodeId: node.id, nodeName: node.name }
           );
           return 'halted';
+        }
+        if (this.state.mode === 'live' && node.category === 'qa') {
+          const testCount = countExecutedTests(this.lastCommandOutput[node.id] ?? '');
+          if (testCount === null || testCount === 0) {
+            this.state.nodeStatuses[node.id] = 'Failed';
+            this.state.status = 'failed';
+            this.log(
+              'error',
+              `${node.name} cannot approve: zero tests ran or no test pass summary detected.`,
+              { nodeId: node.id, nodeName: node.name }
+            );
+            return 'halted';
+          }
         }
       }
 
@@ -748,18 +796,24 @@ export class FactoryOrchestrator {
     this.state.nodeSnapshots ??= {};
     this.state.nodeSnapshots[node.id] = structuredClone(this.runtime.getArtifacts());
 
-    // Check CEO Gate after Node
-    if (node.ceoGateAfter) {
+    // Check CEO Gate after Node (or flagged test/config/package.json script changes)
+    const hasFlaggedTestChanges = this.state.mode === 'live' && this.flaggedTestEdits.length > 0;
+    if (node.ceoGateAfter || hasFlaggedTestChanges) {
+      const flaggedList = [...this.flaggedTestEdits];
+      this.flaggedTestEdits = [];
       this.state.nodeStatuses[node.id] = 'Waiting for CEO';
       this.state.status = 'waiting_ceo';
       this.state.pendingInteraction = {
         type: 'ceo_gate',
         nodeId: node.id,
         nodeName: node.name,
-        artifactPaths: node.outputs,
-        message: `${node.name} has completed and awaits CEO approval before proceeding.`,
+        artifactPaths: flaggedList.length > 0 ? flaggedList : node.outputs,
+        message:
+          flaggedList.length > 0
+            ? `${node.name} modified tests, test config, or package.json scripts (${flaggedList.join(', ')}). CEO approval required.`
+            : `${node.name} has completed and awaits CEO approval before proceeding.`,
       };
-      this.log('gate', `CEO Gate triggered after ${node.name}.`, {
+      this.log('gate', this.state.pendingInteraction.message, {
         nodeId: node.id,
         nodeName: node.name,
       });
@@ -802,6 +856,27 @@ export class FactoryOrchestrator {
         this.log('warn', `Write refused: ${perm.reason}`, { nodeId: node.id, nodeName: node.name });
         return JSON.stringify({ error: perm.reason });
       }
+      const normWritePath = normalizePath(rawPath);
+      const existingContent = await this.runtime.readFile(normWritePath);
+      if (this.state.mode === 'live' && existingContent !== null) {
+        if (isTestOrConfigPath(normWritePath)) {
+          if (!this.flaggedTestEdits.includes(normWritePath)) {
+            this.flaggedTestEdits.push(normWritePath);
+          }
+        } else if (normWritePath.toLowerCase() === 'package.json') {
+          try {
+            const prevScripts = JSON.stringify((JSON.parse(existingContent) as { scripts?: unknown }).scripts ?? {});
+            const nextScripts = JSON.stringify((JSON.parse(content) as { scripts?: unknown }).scripts ?? {});
+            if (prevScripts !== nextScripts && !this.flaggedTestEdits.includes('package.json')) {
+              this.flaggedTestEdits.push('package.json');
+            }
+          } catch {
+            if (!this.flaggedTestEdits.includes('package.json')) {
+              this.flaggedTestEdits.push('package.json');
+            }
+          }
+        }
+      }
       await this.runtime.writeFile(rawPath, content, node.id);
       this.log('tool', `${node.name} wrote ${normalizePath(rawPath)}`, {
         nodeId: node.id,
@@ -840,6 +915,7 @@ export class FactoryOrchestrator {
         this.state.factorySnapshot.limits.commandTimeoutMs
       );
       this.state.lastCommandExitCode[node.id] = res.exitCode;
+      this.lastCommandOutput[node.id] = res.output;
       this.log('tool', `${node.name} ran "${cmd}" -> exit ${res.exitCode}`, {
         nodeId: node.id,
         nodeName: node.name,

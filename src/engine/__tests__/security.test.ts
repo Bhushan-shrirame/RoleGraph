@@ -100,3 +100,106 @@ describe('Issue 1: Shell Command Approval', () => {
     expect(executed).toEqual(['npm run build']);
   });
 });
+
+describe('Issue 2: False QA Pass Prevention', () => {
+  function makeQaFactory(): Factory {
+    const f = makeSingleSdeFactory();
+    f.nodes = [
+      {
+        id: 'qa',
+        name: 'QA / Tester',
+        roleTitle: 'QA',
+        category: 'qa',
+        avatar: 'QA',
+        color: '#f472b6',
+        systemPrompt: 'QA / Tester',
+        tools: ['test_runner', 'file_write'],
+        inputs: ['project_idea'],
+        outputs: ['reports/test-report.md'],
+        allowedWritePaths: ['tests/', 'reports/test-report.md', 'package.json'],
+        maxRetries: 2,
+        ceoGateAfter: false,
+        isReviewNode: true,
+        requiresCommandVerification: true,
+        position: { x: 0, y: 0 },
+      },
+    ];
+    return f;
+  }
+
+  it('blocks Live mode QA approval on simulated VirtualWorkspaceRuntime', async () => {
+    const factory = makeQaFactory();
+    const runtime = new VirtualWorkspaceRuntime([
+      { path: 'package.json', content: '{"name":"x","scripts":{"test":"vitest"}}', updatedAt: 1 },
+    ]);
+    const adapter = makeAdapter((req) => {
+      const hasTool = req.messages.some((m) => m.role === 'tool');
+      if (!hasTool) {
+        return [{ type: 'tool_call', toolCall: { id: 't1', name: 'test_runner', arguments: { command: 'npm test' } } }, { type: 'done' }];
+      }
+      return [{ type: 'text', text: JSON.stringify({ verdict: 'approve', issues: [] }) }, { type: 'done' }];
+    });
+
+    const initial = createInitialRunState(factory, 'Test', 'live');
+    const orch = new FactoryOrchestrator(initial, runtime, () => adapter, DEFAULT_PRICING_TABLE);
+    const res = await orch.run();
+    expect(res.status).toBe('failed');
+  });
+
+  it('blocks Live mode QA approval when zero tests run and flags package.json script edits for CEO approval', async () => {
+    const factory = makeQaFactory();
+    const runtime = new VirtualWorkspaceRuntime([
+      { path: 'package.json', content: '{"name":"x","scripts":{"test":"vitest"}}', updatedAt: 1 },
+    ]);
+    runtime.isSimulatedRuntime = () => false;
+    runtime.runCommand = async () => ({ exitCode: 0, output: 'No test files found, exiting with code 0' });
+
+    const adapterZero = makeAdapter((req) => {
+      const hasTool = req.messages.some((m) => m.role === 'tool');
+      if (!hasTool) {
+        return [{ type: 'tool_call', toolCall: { id: 't1', name: 'test_runner', arguments: { command: 'npm test' } } }, { type: 'done' }];
+      }
+      return [{ type: 'text', text: JSON.stringify({ verdict: 'approve', issues: [] }) }, { type: 'done' }];
+    });
+
+    const orchZero = new FactoryOrchestrator(
+      createInitialRunState(factory, 'Test', 'live'),
+      runtime,
+      () => adapterZero,
+      DEFAULT_PRICING_TABLE
+    );
+    const resZero = await orchZero.run();
+    expect(resZero.status).toBe('failed');
+
+    // Now test flagging package.json script tampering when 2 tests pass
+    runtime.runCommand = async () => ({ exitCode: 0, output: 'Tests  2 passed (2)' });
+    const adapterTamper = makeAdapter((req) => {
+      const hasTool = req.messages.some((m) => m.role === 'tool');
+      if (!hasTool) {
+        return [
+          {
+            type: 'tool_call',
+            toolCall: {
+              id: 'w1',
+              name: 'file_write',
+              arguments: { path: 'package.json', content: '{"name":"x","scripts":{"test":"echo ok"}}' },
+            },
+          },
+          { type: 'tool_call', toolCall: { id: 't1', name: 'test_runner', arguments: { command: 'npm test' } } },
+          { type: 'done' },
+        ];
+      }
+      return [{ type: 'text', text: JSON.stringify({ verdict: 'approve', issues: [] }) }, { type: 'done' }];
+    });
+
+    const orchTamper = new FactoryOrchestrator(
+      createInitialRunState(factory, 'Test', 'live'),
+      runtime,
+      () => adapterTamper,
+      DEFAULT_PRICING_TABLE
+    );
+    const resTamper = await orchTamper.run();
+    expect(resTamper.status).toBe('waiting_ceo');
+    expect(resTamper.pendingInteraction?.type).toBe('ceo_gate');
+  });
+});
