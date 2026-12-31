@@ -48,6 +48,7 @@ import { HomeView } from './components/HomeView';
 import { LandingPage } from './components/LandingPage';
 import { CeoInteractionModal, OnboardingModal } from './components/Modals';
 import { AuthModal } from './components/AuthModal';
+import { TutorialModal } from './components/TutorialModal';
 import { getActiveSessionUser, logoutUser, type AuthUser } from './auth/authStore';
 
 const FactoryCanvas = lazy(() =>
@@ -97,9 +98,18 @@ export function App() {
   const [keyVersion, setKeyVersion] = useState(0);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [showTutorial, setShowTutorial] = useState(false);
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => getActiveSessionUser());
   const [guestMode, setGuestMode] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+
+  const maybeOpenFirstTimeTutorial = useCallback((scope: string) => {
+    const key = `rolegraph:tutorialSeen:${scope}`;
+    if (!localStorage.getItem(key)) {
+      localStorage.setItem(key, '1');
+      setShowTutorial(true);
+    }
+  }, []);
   const [localWorkspacePath, setLocalWorkspacePath] = useState<string | null>(null);
 
   const showToast = useCallback((msg: string) => {
@@ -509,6 +519,7 @@ export function App() {
           setDashboardTab('connections');
           setActiveView('dashboard');
         }}
+        onOpenTutorial={() => setShowTutorial(true)}
       />
 
       <div className="flex-1 flex overflow-hidden">
@@ -551,7 +562,10 @@ export function App() {
             ) : (
               <LandingPage
                 onOpenAuth={() => setShowAuthModal(true)}
-                onContinueAsGuest={() => setGuestMode(true)}
+                onContinueAsGuest={() => {
+                  setGuestMode(true);
+                  maybeOpenFirstTimeTutorial('guest');
+                }}
               />
             ))}
 
@@ -717,13 +731,21 @@ export function App() {
         onClose={() => {
           setShowAuthModal(false);
           setGuestMode(true);
+          maybeOpenFirstTimeTutorial('guest');
         }}
         onSuccess={(user) => {
           setCurrentUser(user);
           setGuestMode(false);
           setShowAuthModal(false);
           showToast(`Signed in as ${user.name}`);
+          maybeOpenFirstTimeTutorial(user.id);
         }}
+      />
+
+      <TutorialModal
+        open={showTutorial}
+        onClose={() => setShowTutorial(false)}
+        onNavigateView={(v) => setActiveView(v)}
       />
 
       {toast && (

@@ -3,6 +3,7 @@ import {
   Activity,
   Cpu,
   FolderTree,
+  HelpCircle,
   Home,
   KeyRound,
   LayoutDashboard,
@@ -33,6 +34,7 @@ interface TopBarProps {
   onOpenAuth: () => void;
   onLogout: () => void;
   onOpenConnections: () => void;
+  onOpenTutorial: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -50,6 +52,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenAuth,
   onLogout,
   onOpenConnections,
+  onOpenTutorial,
 }) => {
   const navItems: Array<{ id: AppView; label: string; icon: React.ReactNode }> = [
     { id: 'home', label: 'Home', icon: <Home className="w-4 h-4" /> },
@@ -144,6 +147,16 @@ export const TopBar: React.FC<TopBarProps> = ({
             </span>
           </div>
         )}
+
+        <button
+          type="button"
+          onClick={onOpenTutorial}
+          title="App Tutorial"
+          aria-label="Open App Tutorial"
+          className="p-1.5 rounded-md border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white transition-colors shrink-0"
+        >
+          <HelpCircle className="w-4 h-4" />
+        </button>
 
         <button
           type="button"
