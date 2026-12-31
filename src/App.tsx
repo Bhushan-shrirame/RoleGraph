@@ -491,36 +491,40 @@ export function App() {
   const nodeStatuses: Record<string, NodeStatus> = activeRun?.nodeStatuses ?? {};
   const selectedNode = activeFactory.nodes.find((n) => n.id === selectedNodeId) ?? null;
 
+  const isAuthenticatedOrGuest = Boolean(currentUser || guestMode);
+
   return (
     <div className="h-screen w-screen bg-zinc-950 text-zinc-100 flex flex-col overflow-hidden">
-      <TopBar
-        factories={factories}
-        activeFactory={activeFactory}
-        onSelectFactory={(id) => {
-          setActiveFactoryId(id);
-          setSelectedNodeId(null);
-        }}
-        activeView={activeView}
-        onSelectView={setActiveView}
-        mode={mode}
-        activeRun={activeRun}
-        geminiConnected={geminiConnected}
-        claudeConnected={claudeConnected}
-        openaiConnected={openaiConnected}
-        currentUser={currentUser}
-        onOpenAuth={() => setShowAuthModal(true)}
-        onLogout={() => {
-          logoutUser();
-          setCurrentUser(null);
-          setGuestMode(false);
-          setActiveView('home');
-        }}
-        onOpenConnections={() => {
-          setDashboardTab('connections');
-          setActiveView('dashboard');
-        }}
-        onOpenTutorial={() => setShowTutorial(true)}
-      />
+      {isAuthenticatedOrGuest && (
+        <TopBar
+          factories={factories}
+          activeFactory={activeFactory}
+          onSelectFactory={(id) => {
+            setActiveFactoryId(id);
+            setSelectedNodeId(null);
+          }}
+          activeView={activeView}
+          onSelectView={setActiveView}
+          mode={mode}
+          activeRun={activeRun}
+          geminiConnected={geminiConnected}
+          claudeConnected={claudeConnected}
+          openaiConnected={openaiConnected}
+          currentUser={currentUser}
+          onOpenAuth={() => setShowAuthModal(true)}
+          onLogout={() => {
+            logoutUser();
+            setCurrentUser(null);
+            setGuestMode(false);
+            setActiveView('home');
+          }}
+          onOpenConnections={() => {
+            setDashboardTab('connections');
+            setActiveView('dashboard');
+          }}
+          onOpenTutorial={() => setShowTutorial(true)}
+        />
+      )}
 
       <div className="flex-1 flex overflow-hidden">
         <Suspense
