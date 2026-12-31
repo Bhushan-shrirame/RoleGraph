@@ -1,9 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Lock, LogIn, UserPlus, X } from 'lucide-react';
 import {
+  derivePkceChallenge,
+  generateOAuthState,
+  generatePkceVerifier,
   loginUser,
   loginWithOAuthProfile,
   registerUser,
+  savePendingOAuth,
   type AuthUser,
 } from '../auth/authStore';
 
@@ -50,59 +54,33 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, onSuccess }
     }
   }, [open]);
 
-  const handleOAuthClick = (provider: 'google' | 'github') => {
+  const handleOAuthClick = async (provider: 'google' | 'github') => {
     setError(null);
     const googleClientId =
       (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined) ||
       localStorage.getItem('rolegraph:googleClientId');
 
     if (provider === 'google' && googleClientId) {
+      // COOP-safe same-tab Authorization Code + PKCE + state redirect (no popups)
+      const state = generateOAuthState();
+      const verifier = generatePkceVerifier();
+      const challenge = await derivePkceChallenge(verifier);
+      savePendingOAuth({ provider: 'google', state, verifier });
+
       const redirectUri = `${window.location.origin}/`;
       const authUrl =
         `https://accounts.google.com/o/oauth2/v2/auth?client_id=${encodeURIComponent(googleClientId)}` +
         `&redirect_uri=${encodeURIComponent(redirectUri)}` +
-        `&response_type=token&scope=${encodeURIComponent('openid email profile')}`;
-      const popup = window.open(authUrl, 'rolegraph-google-oauth', 'width=500,height=620');
-      if (!popup) {
-        setError('Popup blocked. Allow popups or use the local profile option below.');
-        setOauthProvider('google');
-        return;
-      }
-      const timer = setInterval(async () => {
-        try {
-          if (popup.closed) {
-            clearInterval(timer);
-            return;
-          }
-          if (popup.location.origin === window.location.origin && popup.location.hash) {
-            const params = new URLSearchParams(popup.location.hash.slice(1));
-            const accessToken = params.get('access_token');
-            popup.close();
-            clearInterval(timer);
-            if (accessToken) {
-              const res = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-                headers: { Authorization: `Bearer ${accessToken}` },
-              });
-              if (res.ok) {
-                const profile = (await res.json()) as { name?: string; email?: string };
-                if (profile.email) {
-                  const user = await loginWithOAuthProfile('google', {
-                    name: profile.name || profile.email,
-                    email: profile.email,
-                  });
-                  onSuccess(user);
-                }
-              }
-            }
-          }
-        } catch {
-          // Cross-origin while on accounts.google.com
-        }
-      }, 400);
+        `&response_type=code` +
+        `&code_challenge=${encodeURIComponent(challenge)}` +
+        `&code_challenge_method=S256` +
+        `&state=${encodeURIComponent(state)}` +
+        `&scope=${encodeURIComponent('openid email profile')}`;
+      window.location.assign(authUrl);
       return;
     }
 
-    // Local OAuth profile fallback when OAuth Client ID / backend proxy is not configured
+    // Local profile fallback when OAuth Client ID / token exchange proxy is not configured
     setOauthProvider(provider);
   };
 

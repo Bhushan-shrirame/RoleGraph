@@ -3,11 +3,16 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { listFactories, resetDBCacheForTests, saveFactory } from '../../storage/db';
 import { createDefaultFactory } from '../../data/defaultBlueprint';
 import {
+  consumePendingOAuth,
+  derivePkceChallenge,
+  generateOAuthState,
+  generatePkceVerifier,
   getActiveSessionUser,
   loginUser,
   loginWithOAuthProfile,
   logoutUser,
   registerUser,
+  savePendingOAuth,
 } from '../authStore';
 
 // Minimal localStorage polyfill for Node test environment
@@ -81,5 +86,44 @@ describe('Auth Store (WebCrypto PBKDF2 + IndexedDB)', () => {
     });
     expect(ghUser.provider).toBe('github');
     expect(getActiveSessionUser()?.name).toBe('octocat');
+  });
+
+  it('prevents cross-provider account takeover and enforces PKCE/state validation', async () => {
+    const email = `protected-${Date.now()}@rolegraph.dev`;
+    await registerUser('Owner', email, 'strongPass123');
+    logoutUser();
+
+    await expect(
+      loginWithOAuthProfile('google', { name: 'Attacker', email })
+    ).rejects.toThrow('already exists using local sign-in');
+
+    // PKCE + state test
+    const memSess: Record<string, string> = {};
+    if (typeof globalThis.sessionStorage === 'undefined') {
+      Object.defineProperty(globalThis, 'sessionStorage', {
+        value: {
+          getItem: (k: string) => memSess[k] ?? null,
+          setItem: (k: string, v: string) => {
+            memSess[k] = String(v);
+          },
+          removeItem: (k: string) => {
+            delete memSess[k];
+          },
+        },
+      });
+    }
+
+    const state = generateOAuthState();
+    const verifier = generatePkceVerifier();
+    const challenge = await derivePkceChallenge(verifier);
+    expect(challenge.length).toBeGreaterThan(20);
+    expect(challenge).not.toBe(verifier);
+
+    savePendingOAuth({ provider: 'google', state, verifier });
+    expect(() => consumePendingOAuth('wrong-state')).toThrow('state mismatch');
+
+    savePendingOAuth({ provider: 'google', state, verifier });
+    const consumed = consumePendingOAuth(state);
+    expect(consumed.verifier).toBe(verifier);
   });
 });

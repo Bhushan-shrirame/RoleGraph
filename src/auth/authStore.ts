@@ -163,6 +163,12 @@ export async function loginWithOAuthProfile(
   const db = await getDB();
   let stored = await db.getFromIndex('users', 'by-email', cleanEmail);
 
+  if (stored && (stored.provider ?? 'local') !== provider) {
+    throw new Error(
+      `An account with "${cleanEmail}" already exists using ${stored.provider ?? 'local'} sign-in.`
+    );
+  }
+
   if (!stored) {
     stored = {
       id: crypto.randomUUID(),
@@ -180,4 +186,59 @@ export async function loginWithOAuthProfile(
   const session = toAuthUser(stored);
   saveSessionUser(session);
   return session;
+}
+
+const OAUTH_PENDING_KEY = 'rolegraph:pendingOAuth';
+
+function toBase64Url(bytes: Uint8Array): string {
+  return toBase64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+export function generateOAuthState(): string {
+  const bytes = new Uint8Array(new ArrayBuffer(24));
+  crypto.getRandomValues(bytes);
+  return toBase64Url(bytes);
+}
+
+export function generatePkceVerifier(): string {
+  const bytes = new Uint8Array(new ArrayBuffer(32));
+  crypto.getRandomValues(bytes);
+  return toBase64Url(bytes);
+}
+
+export async function derivePkceChallenge(verifier: string): Promise<string> {
+  const data = new TextEncoder().encode(verifier);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return toBase64Url(new Uint8Array(digest));
+}
+
+export function savePendingOAuth(record: {
+  provider: 'google' | 'github';
+  state: string;
+  verifier: string;
+}): void {
+  try {
+    sessionStorage.setItem(OAUTH_PENDING_KEY, JSON.stringify(record));
+  } catch {
+    // ignore
+  }
+}
+
+export function consumePendingOAuth(returnedState: string): {
+  provider: 'google' | 'github';
+  state: string;
+  verifier: string;
+} {
+  const raw = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(OAUTH_PENDING_KEY) : null;
+  if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(OAUTH_PENDING_KEY);
+  if (!raw) throw new Error('Missing OAuth state session.');
+  const parsed = JSON.parse(raw) as {
+    provider: 'google' | 'github';
+    state: string;
+    verifier: string;
+  };
+  if (!returnedState || parsed.state !== returnedState) {
+    throw new Error('OAuth state mismatch (CSRF check failed).');
+  }
+  return parsed;
 }
