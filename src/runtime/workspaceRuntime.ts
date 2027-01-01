@@ -15,13 +15,16 @@ export interface WorkspaceRuntime {
   runCommand(
     command: string,
     timeoutMs: number,
-    options?: { allowNetwork?: boolean }
+    options?: { allowNetwork?: boolean; preferDocker?: boolean }
   ): Promise<CommandResult>;
   isWebContainerActive(): boolean;
   isSimulatedRuntime?(): boolean;
   requiresCommandApproval?(): boolean;
   getWorkspaceRoot?(): string;
   getPreviewUrl?(): string | null;
+  initGitRunBranch?(runId: string): Promise<{ ok: boolean; branch: string | null; message: string }>;
+  commitGitNode?(nodeName: string, summary: string): Promise<{ ok: boolean; message: string }>;
+  getGitDiff?(): Promise<{ ok: boolean; diff: string }>;
 }
 
 export class VirtualWorkspaceRuntime implements WorkspaceRuntime {

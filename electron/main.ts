@@ -234,13 +234,65 @@ ipcMain.handle('rolegraph:sandbox-status', (evt) => {
   const support = detectSandboxSupport();
   return {
     platform: process.platform,
-    sandboxed: support.hasSandboxExec || support.hasBwrap,
+    sandboxed: support.hasSandboxExec || support.hasBwrap || support.hasDocker,
+    hasDocker: support.hasDocker,
     mode: support.hasSandboxExec
       ? 'macos-seatbelt'
       : support.hasBwrap
         ? 'linux-bwrap'
-        : 'unsandboxed',
+        : support.hasDocker
+          ? 'docker'
+          : 'unsandboxed',
   };
+});
+
+async function runGit(cwd: string, args: string[]): Promise<{ ok: boolean; output: string }> {
+  return new Promise((resolve) => {
+    const child = spawn('git', args, { cwd, shell: false });
+    let output = '';
+    child.stdout?.on('data', (d: Buffer) => {
+      output += d.toString();
+    });
+    child.stderr?.on('data', (d: Buffer) => {
+      output += d.toString();
+    });
+    child.on('close', (code) => resolve({ ok: code === 0, output: output.trim() }));
+    child.on('error', (err) => resolve({ ok: false, output: err.message }));
+  });
+}
+
+ipcMain.handle('rolegraph:git-init-run-branch', async (evt, workspaceRoot: string, runId: string) => {
+  assertTrustedSender(evt);
+  const realRoot = assertApprovedWorkspace(workspaceRoot);
+  const inside = await runGit(realRoot, ['rev-parse', '--is-inside-work-tree']);
+  if (!inside.ok) return { ok: false, branch: null, message: 'Not a git repository' };
+  const safeId = runId.replace(/[^a-z0-9_-]/gi, '').slice(0, 12);
+  const branch = `rolegraph/run-${safeId}`;
+  const res = await runGit(realRoot, ['checkout', '-B', branch]);
+  return { ok: res.ok, branch: res.ok ? branch : null, message: res.output };
+});
+
+ipcMain.handle(
+  'rolegraph:git-commit-node',
+  async (evt, workspaceRoot: string, nodeName: string, summary: string) => {
+    assertTrustedSender(evt);
+    const realRoot = assertApprovedWorkspace(workspaceRoot);
+    const inside = await runGit(realRoot, ['rev-parse', '--is-inside-work-tree']);
+    if (!inside.ok) return { ok: false, message: 'Not a git repository' };
+    await runGit(realRoot, ['add', '-A']);
+    const msg = `rolegraph(${nodeName.replace(/[\r\n]/g, ' ')}): ${summary.replace(/[\r\n]/g, ' ').slice(0, 80)}`;
+    const res = await runGit(realRoot, ['commit', '-m', msg]);
+    return { ok: res.ok, message: res.output };
+  }
+);
+
+ipcMain.handle('rolegraph:git-diff', async (evt, workspaceRoot: string) => {
+  assertTrustedSender(evt);
+  const realRoot = assertApprovedWorkspace(workspaceRoot);
+  const inside = await runGit(realRoot, ['rev-parse', '--is-inside-work-tree']);
+  if (!inside.ok) return { ok: false, diff: '' };
+  const res = await runGit(realRoot, ['diff', 'HEAD']);
+  return { ok: res.ok, diff: res.output.slice(0, 100_000) };
 });
 
 ipcMain.handle('rolegraph:exec-kill', (evt) => {
@@ -258,13 +310,14 @@ ipcMain.handle(
     workspaceRoot: string,
     command: string,
     timeoutMs: number,
-    options?: { allowNetwork?: boolean }
+    options?: { allowNetwork?: boolean; preferDocker?: boolean }
   ) => {
     assertTrustedSender(evt);
     const realRoot = assertApprovedWorkspace(workspaceRoot);
     const boundedTimeout = Math.min(Math.max(1000, timeoutMs || 30_000), 120_000);
     const spawnSpec = buildSandboxedSpawn(command, realRoot, {
       allowNetwork: Boolean(options?.allowNetwork),
+      preferDocker: Boolean(options?.preferDocker),
     });
 
     return new Promise<{ exitCode: number; output: string }>((resolve) => {

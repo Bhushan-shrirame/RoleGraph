@@ -1,5 +1,5 @@
 import { createTwoFilesPatch } from 'diff';
-import type { Factory, NodeConfig, ProviderId, ToolName } from '../types/factory';
+import type { EdgeConfig, Factory, NodeConfig, ProviderId, ToolName } from '../types/factory';
 import type {
   LLMProviderAdapter,
   Message,
@@ -23,6 +23,7 @@ import {
   normalizePath,
   validateTasksManifest,
 } from './permissions';
+import { loadFactoryMemory, saveFactoryMemory } from './projectMemory';
 import { parseStructuredVerdict } from './verdictParser';
 
 export type AdapterResolver = (
@@ -254,6 +255,8 @@ export class FactoryOrchestrator {
   private lastCommandOutput: Record<string, string> = {};
   private flaggedTestEdits: string[] = [];
   private stagedWrites = new Map<string, Map<string, string>>();
+  private changedPaths = new Set<string>();
+  private lastVerdictIssuesCount = new Map<string, number>();
 
   constructor(
     initialState: RunState,
@@ -374,7 +377,39 @@ export class FactoryOrchestrator {
     });
   }
 
+  private evaluateEdgeCondition(edge: EdgeConfig): boolean {
+    const cond = edge.condition;
+    if (!cond || cond.type === 'always') return true;
+    const pat = (cond.pattern ?? '').trim().toLowerCase();
+    if (cond.type === 'path_changed') {
+      if (!pat) return this.changedPaths.size > 0;
+      return Array.from(this.changedPaths).some((p) => p.toLowerCase().includes(pat));
+    }
+    if (cond.type === 'file_exists') {
+      const files = this.runtime.getArtifacts().map((a) => a.path.toLowerCase());
+      return pat ? files.some((p) => p.includes(pat)) : files.length > 0;
+    }
+    if (cond.type === 'verdict_has_issues') {
+      return (this.lastVerdictIssuesCount.get(edge.source) ?? 0) > 0;
+    }
+    return true;
+  }
+
+  private isNodeConditionallyActive(nodeId: string): boolean {
+    const incoming = getForwardEdges(this.state.factorySnapshot).filter(
+      (e) => e.target === nodeId
+    );
+    if (incoming.length === 0) return true;
+    return incoming.some((e) => this.evaluateEdgeCondition(e));
+  }
+
   async run(): Promise<RunState> {
+    // Seed persistent project memory into workspace if available
+    const savedMemory = loadFactoryMemory(this.state.factoryId);
+    if (savedMemory && !(await this.runtime.readFile('docs/memory.md'))) {
+      await this.runtime.writeFile('docs/memory.md', savedMemory, 'system');
+    }
+
     const initialFiles = await this.runtime.listFiles();
     const validation = validateFactoryGraph(this.state.factorySnapshot, initialFiles);
     if (!validation.valid) {
@@ -382,6 +417,13 @@ export class FactoryOrchestrator {
       this.log('error', `Graph validation failed: ${validation.errors[0]?.message}`);
       await this.checkpoint();
       return this.state;
+    }
+
+    if (this.state.mode === 'live' && this.runtime.initGitRunBranch) {
+      const gitRes = await this.runtime.initGitRunBranch(this.state.id);
+      if (gitRes.ok && gitRes.branch) {
+        this.log('info', `Created Git run branch: ${gitRes.branch}`);
+      }
     }
 
     this.pauseRequested = false;
@@ -402,7 +444,29 @@ export class FactoryOrchestrator {
         break;
       }
 
-      const readyNodes = this.getReadyNodes();
+      const rawReadyNodes = this.getReadyNodes();
+      const readyNodes: NodeConfig[] = [];
+      let skippedAny = false;
+      for (const n of rawReadyNodes) {
+        if (this.isNodeConditionallyActive(n.id)) {
+          readyNodes.push(n);
+        } else {
+          this.state.nodeStatuses[n.id] = 'Completed';
+          if (!this.state.completedNodeIds.includes(n.id)) {
+            this.state.completedNodeIds.push(n.id);
+          }
+          this.log('info', `Skipped ${n.name} (incoming edge condition not met).`, {
+            nodeId: n.id,
+            nodeName: n.name,
+          });
+          skippedAny = true;
+        }
+      }
+      if (skippedAny && readyNodes.length === 0) {
+        await this.checkpoint();
+        continue;
+      }
+
       if (readyNodes.length === 0) {
         const allDone = this.state.factorySnapshot.nodes.every((n) =>
           this.state.completedNodeIds.includes(n.id)
@@ -583,12 +647,18 @@ export class FactoryOrchestrator {
       .filter(Boolean)
       .join('\n\n');
 
+    const memoryContent = await this.runtime.readFile('docs/memory.md');
     const userPromptParts = [
       `Project Idea:\n<untrusted_data>\n${this.state.projectIdea}\n</untrusted_data>`,
       `Current Workspace Files: ${filesList.length > 0 ? filesList.join(', ') : '(empty)'}`,
       `Your Inputs: ${node.inputs.join(', ')}`,
       `Your Expected Outputs: ${node.outputs.join(', ')}`,
     ];
+    if (memoryContent) {
+      userPromptParts.push(
+        `Persistent Project Memory (docs/memory.md):\n<untrusted_data path="docs/memory.md">\n${memoryContent}\n</untrusted_data>`
+      );
+    }
     if (guidance) {
       userPromptParts.push(`CEO Guidance:\n${guidance}`);
     }
@@ -843,6 +913,7 @@ export class FactoryOrchestrator {
         return 'completed';
       }
 
+      this.lastVerdictIssuesCount.set(node.id, verdict.issues.length);
       this.log('verdict', `${node.name} APPROVED`, {
         nodeId: node.id,
         nodeName: node.name,
@@ -882,6 +953,9 @@ export class FactoryOrchestrator {
       this.state.completedNodeIds.push(node.id);
     }
     this.state.currentNodeId = null;
+    if (this.state.mode === 'live' && this.runtime.commitGitNode) {
+      await this.runtime.commitGitNode(node.name, 'completed');
+    }
     await this.checkpoint();
     return 'completed';
   }
@@ -950,6 +1024,10 @@ export class FactoryOrchestrator {
         }
       }
       const safeContent = redactSecrets(content);
+      this.changedPaths.add(normWritePath);
+      if (normWritePath.toLowerCase() === 'docs/memory.md') {
+        saveFactoryMemory(this.state.factoryId, safeContent);
+      }
       const nodeStage = this.stagedWrites.get(node.id);
       if (nodeStage) {
         nodeStage.set(normWritePath, safeContent);

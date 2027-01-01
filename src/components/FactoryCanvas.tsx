@@ -17,7 +17,7 @@ import {
 import { AlertTriangle, Plus, ShieldCheck } from 'lucide-react';
 import type { EdgeConfig, Factory, NodeConfig, NodeStatus } from '../types/factory';
 import { getAllRejectionEdges, validateFactoryGraph } from '../engine/graphValidator';
-import { ROLE_TEMPLATES } from '../data/blueprints';
+import { MACRO_TEMPLATES, ROLE_TEMPLATES } from '../data/blueprints';
 
 interface FactoryNodeData extends Record<string, unknown> {
   node: NodeConfig;
@@ -149,7 +149,16 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
         target: e.target,
         type: 'smoothstep',
         animated: nodeStatuses[e.source] === 'Working',
-        style: { stroke: '#6366f1', strokeWidth: 2 },
+        label:
+          e.condition && e.condition.type !== 'always'
+            ? `if: ${e.condition.type}${e.condition.pattern ? `(${e.condition.pattern})` : ''}`
+            : undefined,
+        labelStyle: { fill: '#a5b4fc', fontSize: 10 },
+        labelBgStyle: { fill: '#18181b', fillOpacity: 0.9 },
+        style: {
+          stroke: e.condition && e.condition.type !== 'always' ? '#38bdf8' : '#6366f1',
+          strokeWidth: 2,
+        },
         markerEnd: { type: MarkerType.ArrowClosed, color: '#6366f1' },
       }));
 
@@ -242,6 +251,37 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
     onSelectNode(newNode.id);
   };
 
+  const handleInsertMacro = (macroId: string) => {
+    const macro = MACRO_TEMPLATES.find((m) => m.id === macroId);
+    if (!macro) return;
+    const suffix = Date.now().toString(36);
+    const baseX = 260 + (factory.nodes.length % 3) * 180;
+    const baseY = 380;
+    const idMap = new Map<string, string>();
+    const newNodes: NodeConfig[] = macro.nodes.map((mn) => {
+      const id = `${mn.localId}-${suffix}`;
+      idMap.set(mn.localId, id);
+      const { localId: _l, offsetX, offsetY, ...rest } = mn;
+      return {
+        ...structuredClone(rest),
+        id,
+        position: { x: baseX + offsetX, y: baseY + offsetY },
+      };
+    });
+    const newEdges: EdgeConfig[] = macro.edges.map((me, i) => ({
+      id: `macro-${suffix}-${i}`,
+      source: idMap.get(me.sourceLocalId)!,
+      target: idMap.get(me.targetLocalId)!,
+      kind: me.kind,
+    }));
+    onUpdateFactory({
+      ...factory,
+      nodes: [...factory.nodes, ...newNodes],
+      edges: [...factory.edges, ...newEdges],
+    });
+    if (newNodes[0]) onSelectNode(newNodes[0].id);
+  };
+
   return (
     <div className="relative flex-1 h-full bg-zinc-950">
       <div className="absolute top-3 left-3 z-10 flex items-center gap-2">
@@ -266,6 +306,22 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
           {ROLE_TEMPLATES.map((t) => (
             <option key={t.id} value={t.id}>
               {t.label}
+            </option>
+          ))}
+        </select>
+
+        <select
+          aria-label="Insert Macro Subgraph"
+          value=""
+          onChange={(e) => {
+            if (e.target.value) handleInsertMacro(e.target.value);
+          }}
+          className="px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 text-sky-300 text-xs shadow-md"
+        >
+          <option value="">+ Insert Macro...</option>
+          {MACRO_TEMPLATES.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.label}
             </option>
           ))}
         </select>

@@ -52,11 +52,17 @@ export interface NodeConfig {
   requiresCommandVerification?: boolean;
 }
 
+export interface EdgeCondition {
+  type: 'always' | 'path_changed' | 'file_exists' | 'verdict_has_issues';
+  pattern?: string;
+}
+
 export interface EdgeConfig {
   id: string;
   source: string;
   target: string;
   kind: 'forward' | 'rejection';
+  condition?: EdgeCondition;
 }
 
 export interface RunLimits {

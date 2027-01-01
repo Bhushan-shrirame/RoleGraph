@@ -865,4 +865,198 @@ export const BLUEPRINT_PRESETS: BlueprintPreset[] = [
       };
     },
   },
+  {
+    id: 'hardened-devsecops-8',
+    name: 'Hardened DevSecOps + E2E (8 Nodes)',
+    description:
+      'Adds a dedicated Security Auditor (OWASP/XSS/dependency audit) and Playwright E2E QA before Release.',
+    create: () => {
+      const now = Date.now();
+      const base = createDefaultNodes();
+      const secNode: NodeConfig = {
+        id: 'security-auditor',
+        name: 'Security Auditor',
+        roleTitle: 'Application Security Engineer',
+        category: 'reviewer',
+        avatar: 'SC',
+        color: '#f43f5e',
+        systemPrompt:
+          'You are the Security Auditor. Audit source code and package.json for XSS, injection, hardcoded secrets, and unsafe dependencies. Run npm audit if available. Write reports/security.md and return a structured JSON verdict.',
+        tools: ['file_read', 'file_write', 'terminal', 'diff_viewer'],
+        inputs: ['src/', 'package.json'],
+        outputs: ['reports/security.md'],
+        allowedWritePaths: ['reports/security.md'],
+        reportsTo: 'CEO',
+        rejectionTarget: 'sde',
+        maxRetries: 3,
+        ceoGateAfter: false,
+        isReviewNode: true,
+        position: { x: 1020, y: 340 },
+      };
+      const qaNode = base.find((n) => n.id === 'qa');
+      if (qaNode) {
+        qaNode.systemPrompt +=
+          ' Also generate and run Playwright or Vitest E2E/integration tests when applicable.';
+      }
+      const release = base.find((n) => n.id === 'release')!;
+      release.inputs = [...release.inputs, 'reports/security.md'];
+      const edges = [
+        ...createDefaultEdges(),
+        {
+          id: 'e-rev-sec',
+          source: 'reviewer',
+          target: 'security-auditor',
+          kind: 'forward' as const,
+        },
+        {
+          id: 'e-sec-qa',
+          source: 'security-auditor',
+          target: 'qa',
+          kind: 'forward' as const,
+        },
+        {
+          id: 'r-sec-sde',
+          source: 'security-auditor',
+          target: 'sde',
+          kind: 'rejection' as const,
+        },
+      ];
+      return {
+        id: crypto.randomUUID(),
+        name: 'Hardened DevSecOps + E2E Factory',
+        description:
+          '8-node security-hardened pipeline with Security Auditor and E2E QA.',
+        defaultProvider: 'gemini',
+        defaultModel: 'gemini-4-neon',
+        nodes: [...base, secNode],
+        edges,
+        limits: { ...DEFAULT_LIMITS },
+        createdAt: now,
+        updatedAt: now,
+      };
+    },
+  },
+];
+
+export interface MacroTemplate {
+  id: string;
+  label: string;
+  description: string;
+  nodes: Array<Omit<NodeConfig, 'id' | 'position'> & { localId: string; offsetX: number; offsetY: number }>;
+  edges: Array<{ sourceLocalId: string; targetLocalId: string; kind: 'forward' | 'rejection' }>;
+}
+
+export const MACRO_TEMPLATES: MacroTemplate[] = [
+  {
+    id: 'impl-review-qa',
+    label: 'SDE → Reviewer → QA Loop',
+    description: 'Reusable 3-node implementation, code review, and QA subgraph.',
+    nodes: [
+      {
+        localId: 'sde',
+        offsetX: 0,
+        offsetY: 0,
+        name: 'Feature SDE',
+        roleTitle: 'Software Engineer',
+        category: 'sde',
+        avatar: 'SD',
+        color: '#38bdf8',
+        systemPrompt: 'Implement the assigned feature cleanly in src/feature/.',
+        tools: ['file_read', 'file_write', 'terminal', 'diff_viewer'],
+        inputs: ['docs/architecture.md'],
+        outputs: ['src/feature/'],
+        allowedWritePaths: ['src/feature/'],
+        maxRetries: 3,
+        ceoGateAfter: false,
+      },
+      {
+        localId: 'rev',
+        offsetX: 280,
+        offsetY: 0,
+        name: 'Feature Reviewer',
+        roleTitle: 'Code Reviewer',
+        category: 'reviewer',
+        avatar: 'RV',
+        color: '#fbbf24',
+        systemPrompt: 'Review src/feature/ and output reports/feature-review.md with JSON verdict.',
+        tools: ['file_read', 'file_write', 'diff_viewer'],
+        inputs: ['src/feature/'],
+        outputs: ['reports/feature-review.md'],
+        allowedWritePaths: ['reports/feature-review.md'],
+        isReviewNode: true,
+        maxRetries: 3,
+        ceoGateAfter: false,
+      },
+      {
+        localId: 'qa',
+        offsetX: 560,
+        offsetY: 0,
+        name: 'Feature QA',
+        roleTitle: 'QA Engineer',
+        category: 'qa',
+        avatar: 'QA',
+        color: '#34d399',
+        systemPrompt: 'Write and run tests for src/feature/ and output reports/feature-qa.md.',
+        tools: ['file_read', 'file_write', 'test_runner', 'terminal'],
+        inputs: ['src/feature/', 'reports/feature-review.md'],
+        outputs: ['reports/feature-qa.md'],
+        allowedWritePaths: ['tests/', 'reports/feature-qa.md'],
+        isReviewNode: true,
+        requiresCommandVerification: true,
+        maxRetries: 3,
+        ceoGateAfter: false,
+      },
+    ],
+    edges: [
+      { sourceLocalId: 'sde', targetLocalId: 'rev', kind: 'forward' },
+      { sourceLocalId: 'rev', targetLocalId: 'qa', kind: 'forward' },
+      { sourceLocalId: 'rev', targetLocalId: 'sde', kind: 'rejection' },
+      { sourceLocalId: 'qa', targetLocalId: 'sde', kind: 'rejection' },
+    ],
+  },
+  {
+    id: 'sec-e2e-gate',
+    label: 'Security + E2E Gate',
+    description: 'Security Auditor followed by E2E Test Runner.',
+    nodes: [
+      {
+        localId: 'sec',
+        offsetX: 0,
+        offsetY: 0,
+        name: 'Security Gate',
+        roleTitle: 'AppSec Auditor',
+        category: 'reviewer',
+        avatar: 'SC',
+        color: '#f43f5e',
+        systemPrompt: 'Audit src/ for security vulnerabilities and write reports/security.md.',
+        tools: ['file_read', 'file_write', 'terminal'],
+        inputs: ['src/'],
+        outputs: ['reports/security.md'],
+        allowedWritePaths: ['reports/security.md'],
+        isReviewNode: true,
+        maxRetries: 2,
+        ceoGateAfter: false,
+      },
+      {
+        localId: 'e2e',
+        offsetX: 280,
+        offsetY: 0,
+        name: 'E2E Runner',
+        roleTitle: 'Playwright QA',
+        category: 'qa',
+        avatar: 'E2',
+        color: '#a78bfa',
+        systemPrompt: 'Run end-to-end tests and write reports/e2e-report.md.',
+        tools: ['file_read', 'file_write', 'test_runner', 'terminal'],
+        inputs: ['src/', 'reports/security.md'],
+        outputs: ['reports/e2e-report.md'],
+        allowedWritePaths: ['tests/', 'reports/e2e-report.md'],
+        isReviewNode: true,
+        requiresCommandVerification: true,
+        maxRetries: 2,
+        ceoGateAfter: false,
+      },
+    ],
+    edges: [{ sourceLocalId: 'sec', targetLocalId: 'e2e', kind: 'forward' }],
+  },
 ];

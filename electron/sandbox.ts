@@ -5,7 +5,7 @@ export interface SandboxSpawnSpec {
   args: string[];
   shell: boolean;
   sandboxed: boolean;
-  mode: 'macos-seatbelt' | 'linux-bwrap' | 'unsandboxed';
+  mode: 'macos-seatbelt' | 'linux-bwrap' | 'docker' | 'unsandboxed';
 }
 
 function escapeSeatbeltString(val: string): string {
@@ -43,16 +43,24 @@ export function buildSeatbeltProfile(realRoot: string, allowNetwork: boolean): s
 
 export function detectSandboxSupport(
   platform: NodeJS.Platform = process.platform
-): { hasSandboxExec: boolean; hasBwrap: boolean } {
+): { hasSandboxExec: boolean; hasBwrap: boolean; hasDocker: boolean } {
+  const hasDocker =
+    fsSync.existsSync('/usr/local/bin/docker') ||
+    fsSync.existsSync('/opt/homebrew/bin/docker') ||
+    fsSync.existsSync('/usr/bin/docker');
   if (platform === 'darwin') {
-    return { hasSandboxExec: fsSync.existsSync('/usr/bin/sandbox-exec'), hasBwrap: false };
+    return {
+      hasSandboxExec: fsSync.existsSync('/usr/bin/sandbox-exec'),
+      hasBwrap: false,
+      hasDocker,
+    };
   }
   if (platform === 'linux') {
     const hasBwrap =
       fsSync.existsSync('/usr/bin/bwrap') || fsSync.existsSync('/bin/bwrap');
-    return { hasSandboxExec: false, hasBwrap };
+    return { hasSandboxExec: false, hasBwrap, hasDocker };
   }
-  return { hasSandboxExec: false, hasBwrap: false };
+  return { hasSandboxExec: false, hasBwrap: false, hasDocker };
 }
 
 export function buildSandboxedSpawn(
@@ -60,20 +68,42 @@ export function buildSandboxedSpawn(
   realRoot: string,
   options: {
     allowNetwork?: boolean;
+    preferDocker?: boolean;
+    dockerImage?: string;
     platform?: NodeJS.Platform;
     hasSandboxExec?: boolean;
     hasBwrap?: boolean;
+    hasDocker?: boolean;
   } = {}
 ): SandboxSpawnSpec {
   const platform = options.platform ?? process.platform;
   const allowNetwork = Boolean(options.allowNetwork);
   const detected =
-    options.hasSandboxExec !== undefined || options.hasBwrap !== undefined
+    options.hasSandboxExec !== undefined ||
+    options.hasBwrap !== undefined ||
+    options.hasDocker !== undefined
       ? {
           hasSandboxExec: Boolean(options.hasSandboxExec),
           hasBwrap: Boolean(options.hasBwrap),
+          hasDocker: Boolean(options.hasDocker),
         }
       : detectSandboxSupport(platform);
+
+  if (options.preferDocker && detected.hasDocker) {
+    const image = options.dockerImage || 'node:20-alpine';
+    const args = ['run', '--rm', '-i', '--cpus=1', '--memory=1g'];
+    if (!allowNetwork) {
+      args.push('--network=none');
+    }
+    args.push('-v', `${realRoot}:/workspace`, '-w', '/workspace', image, 'sh', '-c', command);
+    return {
+      bin: 'docker',
+      args,
+      shell: false,
+      sandboxed: true,
+      mode: 'docker',
+    };
+  }
 
   if (platform === 'darwin' && detected.hasSandboxExec) {
     const profile = buildSeatbeltProfile(realRoot, allowNetwork);

@@ -35,6 +35,7 @@ import {
   setOpenAICompatBaseUrl,
 } from '../llm/openaiCompatAdapter';
 import { BLUEPRINT_PRESETS } from '../data/blueprints';
+import { loadFactoryMemory, saveFactoryMemory } from '../engine/projectMemory';
 import {
   exportFactoryBundle,
   importFactoryBundle,
@@ -103,6 +104,68 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [vaultMsg, setVaultMsg] = useState<string | null>(null);
   const [hasSavedVault, setHasSavedVault] = useState(hasEncryptedSavedKeys());
   const [importStatus, setImportStatus] = useState<string | null>(null);
+  const [memoryDraft, setMemoryDraft] = useState(() => loadFactoryMemory(activeFactory.id));
+  const [memorySavedMsg, setMemorySavedMsg] = useState<string | null>(null);
+  const [shareCodeInput, setShareCodeInput] = useState('');
+  const [shareMsg, setShareMsg] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    setMemoryDraft(loadFactoryMemory(activeFactory.id));
+    setMemorySavedMsg(null);
+  }, [activeFactory.id]);
+
+  const handleAutoTierModels = () => {
+    const nextNodes = activeFactory.nodes.map((n) => {
+      if (n.category === 'architect' || n.category === 'reviewer') {
+        return { ...n, provider: 'gemini' as ProviderId, model: 'gemini-4-carbon' };
+      }
+      if (n.category === 'researcher' || n.category === 'docs') {
+        return { ...n, provider: 'gemini' as ProviderId, model: 'gemini-3.5-flash-lite' };
+      }
+      return { ...n, provider: 'gemini' as ProviderId, model: 'gemini-4-neon' };
+    });
+    onUpdateFactory({ ...activeFactory, nodes: nextNodes });
+    setShareMsg('Applied Auto-Tiering: reasoning models for Architect/Reviewer, fast/low-cost for SDE/Docs/Research.');
+  };
+
+  const handleCopyShareCode = async () => {
+    const payload = {
+      v: 1,
+      factory: { ...activeFactory, ownerId: undefined },
+    };
+    const bytes = new TextEncoder().encode(JSON.stringify(payload));
+    const bin = Array.from(bytes, (b) => String.fromCharCode(b)).join('');
+    const code = `RG1:${btoa(bin)}`;
+    await navigator.clipboard?.writeText(code);
+    setShareMsg('Copied shareable blueprint code (RG1:...) to clipboard!');
+  };
+
+  const handleImportShareCode = () => {
+    try {
+      const raw = shareCodeInput.trim();
+      const b64 = raw.startsWith('RG1:') ? raw.slice(4) : raw;
+      const bin = atob(b64);
+      const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+      const parsed = JSON.parse(new TextDecoder().decode(bytes)) as { factory?: Factory };
+      if (!parsed.factory || !Array.isArray(parsed.factory.nodes)) {
+        setShareMsg('Invalid blueprint share code.');
+        return;
+      }
+      const imported: Factory = {
+        ...parsed.factory,
+        id: crypto.randomUUID(),
+        ownerId,
+        name: `${parsed.factory.name} (Shared)`,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      };
+      onCreateFromBlueprint(imported);
+      setShareCodeInput('');
+      setShareMsg(`Imported "${imported.name}"!`);
+    } catch {
+      setShareMsg('Could not decode blueprint share code.');
+    }
+  };
 
   const handleSaveKey = (provider: 'gemini' | 'claude' | 'openai') => {
     const val =
@@ -230,9 +293,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const nodeMetrics = activeFactory.nodes.map((n) => {
     const nodeLogs = logs.filter((l) => l.nodeId === n.id);
     const tokens = nodeLogs.reduce((acc, l) => acc + (l.tokensIn ?? 0) + (l.tokensOut ?? 0), 0);
+    const cost = nodeLogs.reduce((acc, l) => acc + (l.costUsd ?? 0), 0);
     const rejections = nodeLogs.filter((l) => l.level === 'verdict' && l.retryCount).length;
     const calls = nodeLogs.filter((l) => l.tokensIn || l.tokensOut).length;
-    return { node: n, tokens, rejections, calls };
+    return { node: n, tokens, cost, rejections, calls };
   });
 
   return (
@@ -414,6 +478,105 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 ))}
               </div>
             </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4 flex flex-col gap-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                  Cost Heatmap & Model Auto-Tiering
+                </h3>
+                <button
+                  type="button"
+                  onClick={handleAutoTierModels}
+                  className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-medium"
+                >
+                  Auto-Tier Models
+                </button>
+              </div>
+              <div className="space-y-2">
+                {(() => {
+                  const maxCost = Math.max(
+                    0.0001,
+                    ...nodeMetrics.map((m) => m.cost)
+                  );
+                  return nodeMetrics.map(({ node, tokens, cost }) => (
+                    <div key={node.id} className="text-xs space-y-1">
+                      <div className="flex justify-between text-zinc-300">
+                        <span>{node.name}</span>
+                        <span className="font-mono text-zinc-400">
+                          {tokens.toLocaleString()} tok · ~${cost.toFixed(4)}
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full bg-zinc-800 rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-gradient-to-r from-indigo-500 to-emerald-400"
+                          style={{ width: `${Math.min(100, Math.round((cost / maxCost) * 100))}%` }}
+                        />
+                      </div>
+                    </div>
+                  ));
+                })()}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4 flex flex-col gap-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                  Persistent Project Memory (docs/memory.md)
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => {
+                    saveFactoryMemory(activeFactory.id, memoryDraft);
+                    setMemorySavedMsg('Saved memory for future runs.');
+                  }}
+                  className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-medium"
+                >
+                  Save Memory
+                </button>
+              </div>
+              <textarea
+                rows={4}
+                value={memoryDraft}
+                onChange={(e) => setMemoryDraft(e.target.value)}
+                placeholder="Architecture conventions, API contracts, or lessons learned across runs..."
+                className="w-full bg-zinc-950 border border-zinc-800 rounded-lg p-2.5 text-xs font-mono text-zinc-200"
+              />
+              {memorySavedMsg && <p className="text-[11px] text-emerald-400">{memorySavedMsg}</p>}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4 flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                Shareable Blueprint Code (Zero-Secret)
+              </h3>
+              <button
+                type="button"
+                onClick={() => void handleCopyShareCode()}
+                className="px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[11px] font-medium"
+              >
+                Copy Share Code (RG1:...)
+              </button>
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={shareCodeInput}
+                onChange={(e) => setShareCodeInput(e.target.value)}
+                placeholder="Paste RG1:... share code to import a Factory blueprint"
+                className="flex-1 bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-xs font-mono text-zinc-200"
+              />
+              <button
+                type="button"
+                onClick={handleImportShareCode}
+                className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium"
+              >
+                Import Code
+              </button>
+            </div>
+            {shareMsg && <p className="text-[11px] text-indigo-300">{shareMsg}</p>}
           </div>
 
           <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4 flex flex-col gap-3">
@@ -676,11 +839,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-4 flex flex-col gap-3">
             <div>
               <h3 className="text-sm font-semibold text-zinc-100">
-                OpenAI-Compatible / Local Ollama Endpoint
+                OpenAI-Compatible / Local Open-Weight Models
               </h3>
               <p className="text-[11px] text-zinc-400">
-                Connect to local Ollama (http://localhost:11434/v1), LM Studio, or OpenRouter.
+                Connect to local Ollama, LM Studio, vLLM, or any OpenAI-compatible endpoint.
               </p>
+              <div className="flex flex-wrap gap-1.5 mt-2">
+                {[
+                  { label: 'Ollama (:11434)', url: 'http://localhost:11434/v1' },
+                  { label: 'LM Studio (:1234)', url: 'http://localhost:1234/v1' },
+                  { label: 'vLLM (:8000)', url: 'http://localhost:8000/v1' },
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => setOpenaiBaseUrl(preset.url)}
+                    className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-[11px] text-zinc-300 font-mono"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <input

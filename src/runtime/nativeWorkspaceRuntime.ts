@@ -115,7 +115,7 @@ export class NativeWorkspaceRuntime implements WorkspaceRuntime {
   async runCommand(
     command: string,
     timeoutMs: number,
-    options?: { allowNetwork?: boolean }
+    options?: { allowNetwork?: boolean; preferDocker?: boolean }
   ): Promise<CommandResult> {
     const desktop = getDesktopAPI();
     if (!desktop) {
@@ -123,6 +123,24 @@ export class NativeWorkspaceRuntime implements WorkspaceRuntime {
     }
     this.onTerminalChunk?.(`$ ${command}\n`);
     return desktop.workspace.exec(this.rootPath, command, timeoutMs, options);
+  }
+
+  async initGitRunBranch(runId: string) {
+    const desktop = getDesktopAPI();
+    if (!desktop) return { ok: false, branch: null, message: 'Desktop API unavailable' };
+    return desktop.workspace.gitInitRunBranch(this.rootPath, runId);
+  }
+
+  async commitGitNode(nodeName: string, summary: string) {
+    const desktop = getDesktopAPI();
+    if (!desktop) return { ok: false, message: 'Desktop API unavailable' };
+    return desktop.workspace.gitCommitNode(this.rootPath, nodeName, summary);
+  }
+
+  async getGitDiff() {
+    const desktop = getDesktopAPI();
+    if (!desktop) return { ok: false, diff: '' };
+    return desktop.workspace.gitDiff(this.rootPath);
   }
 
   isWebContainerActive(): boolean {

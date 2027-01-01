@@ -659,8 +659,61 @@ export function App() {
               node={selectedNode}
               onClose={() => setSelectedNodeId(null)}
               onUpdateNode={handleUpdateNode}
+              onUpdateEdge={(updatedEdge) =>
+                handleUpdateFactory({
+                  ...activeFactory,
+                  edges: activeFactory.edges.map((e) =>
+                    e.id === updatedEdge.id ? updatedEdge : e
+                  ),
+                })
+              }
               onDeleteNode={handleDeleteNode}
               onKeysChanged={() => setKeyVersion((v) => v + 1)}
+              onChatWithNode={async (node, userMessage) => {
+                const prov =
+                  mode === 'demo' ? 'demo' : node.provider ?? activeFactory.defaultProvider;
+                const mod = node.model ?? activeFactory.defaultModel;
+                const nodeKey = getNodeSessionKey(node.id);
+                const adapter =
+                  prov === 'demo'
+                    ? new DemoAdapter()
+                    : prov === 'openai_compat'
+                      ? new OpenAICompatAdapter(
+                          getOpenAICompatBaseUrl(),
+                          nodeKey ?? getSessionKey('openai_compat')
+                        )
+                      : (() => {
+                          const k = nodeKey ?? getSessionKey(prov);
+                          if (!k) return null;
+                          if (prov === 'gemini') return new GeminiAdapter(k);
+                          if (prov === 'claude') return new ClaudeAdapter(k);
+                          return new OpenAIAdapter(k);
+                        })();
+                if (!adapter) {
+                  return `No API key configured for ${prov}. Add a key in AI Connections or switch to Demo Mode.`;
+                }
+                const contextFiles = artifacts
+                  .slice(0, 8)
+                  .map((a) => `- ${a.path} (${a.content.length} chars)`)
+                  .join('\n');
+                let reply = '';
+                for await (const ev of adapter.generate({
+                  system: `${node.systemPrompt}\n\nYou are answering a direct question from the CEO.`,
+                  messages: [
+                    {
+                      role: 'user',
+                      content: `Workspace files:\n${contextFiles || '(none)'}\n\nCEO question: ${userMessage}`,
+                    },
+                  ],
+                  model: mod,
+                  maxTokens: 1024,
+                  signal: new AbortController().signal,
+                })) {
+                  if (ev.type === 'text') reply += ev.text;
+                  if (ev.type === 'error') throw new Error(ev.error);
+                }
+                return reply || '(No response)';
+              }}
             />
           </>
         )}
@@ -702,6 +755,8 @@ export function App() {
         {activeView === 'explorer' && (
           <WorkspaceExplorerView
             artifacts={artifacts}
+            activeRun={activeRun}
+            logs={logs}
             previewUrl={previewUrl}
             terminalOutput={terminalOutput}
             onRunCommand={handleRunTerminalCommand}

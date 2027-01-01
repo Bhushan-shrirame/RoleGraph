@@ -2,8 +2,10 @@ import React, { useMemo, useState } from 'react';
 import { createTwoFilesPatch } from 'diff';
 import {
   Code2,
+  Columns2,
   Download,
   Eye,
+  FileCheck2,
   FileText,
   GitCompare,
   Globe,
@@ -11,12 +13,15 @@ import {
   Play,
   Terminal,
 } from 'lucide-react';
-import type { ArtifactFile } from '../types/run';
+import type { ArtifactFile, RunLogEntry, RunState } from '../types/run';
 import { exportArtifactsAsZip } from '../runtime/codebaseImportExport';
+import { downloadSignedAuditTrail } from '../storage/auditTrail';
 import { renderSafeMarkdownHtml } from '../utils/sanitizeHtml';
 
 interface WorkspaceExplorerViewProps {
   artifacts: ArtifactFile[];
+  activeRun?: RunState | null;
+  logs?: RunLogEntry[];
   previewUrl?: string | null;
   terminalOutput?: string;
   onRunCommand?: (cmd: string) => Promise<void>;
@@ -26,6 +31,8 @@ interface WorkspaceExplorerViewProps {
 
 export const WorkspaceExplorerView: React.FC<WorkspaceExplorerViewProps> = ({
   artifacts,
+  activeRun = null,
+  logs = [],
   previewUrl,
   terminalOutput = '',
   onRunCommand,
@@ -33,9 +40,9 @@ export const WorkspaceExplorerView: React.FC<WorkspaceExplorerViewProps> = ({
   onAddAnnotation,
 }) => {
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<'code' | 'preview' | 'diff' | 'live_app' | 'terminal'>(
-    'code'
-  );
+  const [viewMode, setViewMode] = useState<
+    'code' | 'preview' | 'diff' | 'live_app' | 'split' | 'terminal'
+  >('code');
   const [cmdInput, setCmdInput] = useState('npm test');
   const [runningCmd, setRunningCmd] = useState(false);
   const [annoLine, setAnnoLine] = useState(1);
@@ -90,15 +97,28 @@ export const WorkspaceExplorerView: React.FC<WorkspaceExplorerViewProps> = ({
           <span className="text-xs font-semibold text-zinc-300">
             Workspace ({artifacts.length})
           </span>
-          <button
-            type="button"
-            disabled={artifacts.length === 0}
-            onClick={() => exportArtifactsAsZip(artifacts)}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-[11px] font-medium"
-          >
-            <Download className="w-3 h-3" />
-            ZIP
-          </button>
+          <div className="flex items-center gap-1">
+            {activeRun && (
+              <button
+                type="button"
+                title="Download Signed SHA-256 Audit Trail"
+                onClick={() => void downloadSignedAuditTrail(activeRun, logs, artifacts)}
+                className="flex items-center gap-1 px-2 py-1 rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[11px] font-medium"
+              >
+                <FileCheck2 className="w-3 h-3 text-emerald-400" />
+                Audit
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={artifacts.length === 0}
+              onClick={() => exportArtifactsAsZip(artifacts)}
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-[11px] font-medium"
+            >
+              <Download className="w-3 h-3" />
+              ZIP
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto p-2 flex flex-col gap-0.5">
@@ -205,6 +225,16 @@ export const WorkspaceExplorerView: React.FC<WorkspaceExplorerViewProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => setViewMode('split')}
+              className={`flex items-center gap-1 px-2.5 py-1 rounded text-[11px] ${
+                viewMode === 'split' ? 'bg-zinc-800 text-white' : 'text-zinc-400'
+              }`}
+            >
+              <Columns2 className="w-3 h-3" />
+              Split
+            </button>
+            <button
+              type="button"
               onClick={() => setViewMode('terminal')}
               className={`flex items-center gap-1 px-2.5 py-1 rounded text-[11px] ${
                 viewMode === 'terminal' ? 'bg-zinc-800 text-white' : 'text-zinc-400'
@@ -240,6 +270,24 @@ export const WorkspaceExplorerView: React.FC<WorkspaceExplorerViewProps> = ({
                     {runningCmd ? 'Running...' : 'Run'}
                   </button>
                 </form>
+              )}
+            </div>
+          ) : viewMode === 'split' ? (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 flex-1 min-h-[420px]">
+              <pre className="text-xs font-mono text-zinc-200 whitespace-pre-wrap break-words bg-zinc-900/40 border border-zinc-800 rounded-lg p-4 overflow-y-auto">
+                {activeFile ? activeFile.content : 'Select a file on the left to inspect code.'}
+              </pre>
+              {previewUrl ? (
+                <iframe
+                  title="WebContainer Split App Preview"
+                  src={previewUrl}
+                  sandbox="allow-scripts allow-same-origin"
+                  className="w-full h-full min-h-[420px] rounded-lg border border-zinc-800 bg-white"
+                />
+              ) : (
+                <div className="flex items-center justify-center text-xs text-zinc-500 border border-dashed border-zinc-800 rounded-lg p-6 text-center">
+                  Start a dev server (<code className="mx-1 px-1 bg-zinc-900 rounded">npm run dev</code>) in Terminal or click Run in WebContainer to preview live beside your code.
+                </div>
               )}
             </div>
           ) : viewMode === 'live_app' ? (
