@@ -27,8 +27,10 @@ export interface RoleGraphDesktopAPI {
     exec: (
       workspaceRoot: string,
       command: string,
-      timeoutMs: number
+      timeoutMs: number,
+      options?: { allowNetwork?: boolean }
     ) => Promise<{ exitCode: number; output: string }>;
+    sandboxStatus: () => Promise<{ platform: string; sandboxed: boolean; mode: string }>;
     killAll: () => Promise<void>;
     onTerminalChunk: (cb: (chunk: string) => void) => () => void;
   };
@@ -53,7 +55,9 @@ const api: RoleGraphDesktopAPI = {
     writeFile: (root, relPath, content) =>
       ipcRenderer.invoke('rolegraph:fs-write', root, relPath, content),
     listFiles: (root) => ipcRenderer.invoke('rolegraph:fs-list', root),
-    exec: (root, cmd, timeoutMs) => ipcRenderer.invoke('rolegraph:exec', root, cmd, timeoutMs),
+    exec: (root, cmd, timeoutMs, options) =>
+      ipcRenderer.invoke('rolegraph:exec', root, cmd, timeoutMs, options),
+    sandboxStatus: () => ipcRenderer.invoke('rolegraph:sandbox-status'),
     killAll: () => ipcRenderer.invoke('rolegraph:exec-kill'),
     onTerminalChunk: (cb) => {
       const handler = (_evt: Electron.IpcRendererEvent, chunk: string) => cb(chunk);

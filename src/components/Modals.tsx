@@ -115,7 +115,7 @@ interface CeoInteractionModalProps {
   ) => void;
   onResolveLimit: (action: 'raise_cap' | 'stop') => void;
   onResolveModel: (provider: ProviderId, model: string) => void;
-  onResolveCommand?: (approved: boolean) => void;
+  onResolveCommand?: (approved: boolean, allowNetwork?: boolean) => void;
 }
 
 export const CeoInteractionModal: React.FC<CeoInteractionModalProps> = ({
@@ -135,12 +135,14 @@ export const CeoInteractionModal: React.FC<CeoInteractionModalProps> = ({
   const [model, setModel] = useState('gemini-4-neon');
   const [editingPath, setEditingPath] = useState<string>('');
   const [editingContent, setEditingContent] = useState<string>('');
+  const [allowNetwork, setAllowNetwork] = useState(false);
 
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
     if (interaction && !dialog.open) {
       setComment('');
+      setAllowNetwork(false);
       if (interaction.type === 'ceo_gate') {
         const firstPath = interaction.artifactPaths[0] ?? '';
         setEditingPath(firstPath);
@@ -376,6 +378,15 @@ export const CeoInteractionModal: React.FC<CeoInteractionModalProps> = ({
             <div className="text-zinc-400">cwd: {interaction.cwd}</div>
             <div className="text-amber-300 break-all">$ {interaction.command}</div>
           </div>
+          <label className="flex items-center gap-2 text-xs text-zinc-300 select-none cursor-pointer">
+            <input
+              type="checkbox"
+              checked={allowNetwork}
+              onChange={(e) => setAllowNetwork(e.target.checked)}
+              className="rounded border-zinc-700 bg-zinc-900 text-emerald-500 focus:ring-emerald-500"
+            />
+            Allow outbound network inside OS sandbox (e.g. for npm install)
+          </label>
           <div className="flex justify-end gap-2">
             <button
               type="button"
@@ -387,7 +398,7 @@ export const CeoInteractionModal: React.FC<CeoInteractionModalProps> = ({
             <button
               type="button"
               autoFocus
-              onClick={() => onResolveCommand(true)}
+              onClick={() => onResolveCommand(true, allowNetwork)}
               className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium"
             >
               Approve & Run

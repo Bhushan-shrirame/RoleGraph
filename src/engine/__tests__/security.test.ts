@@ -6,6 +6,7 @@ import { VirtualWorkspaceRuntime } from '../../runtime/workspaceRuntime';
 import { DEFAULT_PRICING_TABLE } from '../../llm/pricing';
 import { redactSecrets, removeSessionKey, setSessionKey } from '../../llm/keyVault';
 import { renderSafeMarkdownHtml } from '../../utils/sanitizeHtml';
+import { buildSandboxedSpawn, buildSeatbeltProfile } from '../../../electron/sandbox';
 import type { Factory } from '../../types/factory';
 import type { GenerateRequest, LLMProviderAdapter, StreamEvent } from '../../types/llm';
 
@@ -525,5 +526,108 @@ describe('Issue 6: Parallel SDE Isolation, Case & Tasks Ownership', () => {
     expect(await runtime.readFile('src/api/server.ts')).toContain('ok = true');
     expect(res.nodeSnapshots?.['sde-be']?.some((a) => a.path === 'src/api/server.ts')).toBe(true);
     expect(res.nodeSnapshots?.['sde-fe']?.some((a) => a.path === 'src/ui/App.tsx')).toBe(true);
+  });
+});
+
+describe('OS Sandbox Isolation (electron/sandbox.ts)', () => {
+  it('builds macOS Seatbelt sandbox-exec profile with network denied by default', () => {
+    const profile = buildSeatbeltProfile('/tmp/ws', false);
+    expect(profile).toContain('(deny network*)');
+    expect(profile).toContain('(subpath "/tmp/ws")');
+
+    const spec = buildSandboxedSpawn('npm test', '/tmp/ws', {
+      platform: 'darwin',
+      hasSandboxExec: true,
+      hasBwrap: false,
+      allowNetwork: false,
+    });
+    expect(spec.mode).toBe('macos-seatbelt');
+    expect(spec.bin).toBe('/usr/bin/sandbox-exec');
+    expect(spec.args[0]).toBe('-p');
+    expect(spec.args[1]).toContain('(deny network*)');
+    expect(spec.args.slice(2)).toEqual(['/bin/sh', '-c', 'npm test']);
+  });
+
+  it('allows network in macOS Seatbelt when allowNetwork is true', () => {
+    const spec = buildSandboxedSpawn('npm install', '/tmp/ws', {
+      platform: 'darwin',
+      hasSandboxExec: true,
+      hasBwrap: false,
+      allowNetwork: true,
+    });
+    expect(spec.mode).toBe('macos-seatbelt');
+    expect(spec.args[1]).toContain('(allow network*)');
+    expect(spec.args[1]).not.toContain('(deny network*)');
+  });
+
+  it('builds Linux bwrap sandbox with --unshare-net by default and omits it when allowNetwork is true', () => {
+    const offline = buildSandboxedSpawn('npm test', '/tmp/ws', {
+      platform: 'linux',
+      hasSandboxExec: false,
+      hasBwrap: true,
+      allowNetwork: false,
+    });
+    expect(offline.mode).toBe('linux-bwrap');
+    expect(offline.bin).toBe('bwrap');
+    expect(offline.args).toContain('--unshare-net');
+    expect(offline.args).toContain('--die-with-parent');
+    expect(offline.args).toContain('/tmp/ws');
+
+    const online = buildSandboxedSpawn('npm install', '/tmp/ws', {
+      platform: 'linux',
+      hasSandboxExec: false,
+      hasBwrap: true,
+      allowNetwork: true,
+    });
+    expect(online.mode).toBe('linux-bwrap');
+    expect(online.args).not.toContain('--unshare-net');
+  });
+
+  it('falls back to unsandboxed sh when neither sandbox-exec nor bwrap is available', () => {
+    const fallback = buildSandboxedSpawn('echo hi', '/tmp/ws', {
+      platform: 'linux',
+      hasSandboxExec: false,
+      hasBwrap: false,
+    });
+    expect(fallback.mode).toBe('unsandboxed');
+    expect(fallback.bin).toBe('echo hi');
+    expect(fallback.shell).toBe(true);
+    expect(fallback.args).toEqual([]);
+  });
+
+  it('forwards CEO allowNetwork toggle from resolveCommandApproval to runtime.runCommand', async () => {
+    const factory = makeSingleSdeFactory();
+    const seenOptions: Array<{ allowNetwork?: boolean } | undefined> = [];
+    const runtime = new VirtualWorkspaceRuntime();
+    runtime.requiresCommandApproval = () => true;
+    runtime.runCommand = async (_cmd, _timeout, options) => {
+      seenOptions.push(options);
+      return { exitCode: 0, output: 'ok' };
+    };
+
+    const adapter = makeAdapter((req) => {
+      const hasTool = req.messages.some((m) => m.role === 'tool');
+      if (!hasTool) {
+        return [
+          { type: 'tool_call', toolCall: { id: 'c1', name: 'terminal', arguments: { command: 'npm install' } } },
+          { type: 'done' },
+        ];
+      }
+      return [{ type: 'text', text: 'Installed' }, { type: 'done' }];
+    });
+
+    const orch = new FactoryOrchestrator(
+      createInitialRunState(factory, 'Test network toggle', 'live'),
+      runtime,
+      () => adapter,
+      DEFAULT_PRICING_TABLE
+    );
+    const paused = await orch.run();
+    expect(paused.status).toBe('waiting_ceo');
+    expect(paused.pendingInteraction?.type).toBe('command_approval');
+
+    const resumed = await orch.resolveCommandApproval(true, true);
+    expect(resumed.status).toBe('completed');
+    expect(seenOptions).toEqual([{ allowNetwork: true }]);
   });
 });

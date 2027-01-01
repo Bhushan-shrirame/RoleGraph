@@ -802,8 +802,8 @@ export function App() {
         onResolveModel={(p, m) =>
           void orchestratorRef.current?.resolveModelUnavailable(p, m)
         }
-        onResolveCommand={(approved) =>
-          void orchestratorRef.current?.resolveCommandApproval(approved)
+        onResolveCommand={(approved, allowNetwork) =>
+          void orchestratorRef.current?.resolveCommandApproval(approved, allowNetwork)
         }
       />
       <AuthModal

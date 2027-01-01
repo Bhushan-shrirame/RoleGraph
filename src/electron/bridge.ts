@@ -25,8 +25,10 @@ export interface RoleGraphDesktopAPI {
     exec: (
       workspaceRoot: string,
       command: string,
-      timeoutMs: number
+      timeoutMs: number,
+      options?: { allowNetwork?: boolean }
     ) => Promise<{ exitCode: number; output: string }>;
+    sandboxStatus: () => Promise<{ platform: string; sandboxed: boolean; mode: string }>;
     killAll: () => Promise<void>;
     onTerminalChunk: (cb: (chunk: string) => void) => () => void;
   };

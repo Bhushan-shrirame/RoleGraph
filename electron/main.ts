@@ -3,6 +3,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
+import { buildSandboxedSpawn, detectSandboxSupport } from './sandbox';
 
 let mainWindow: BrowserWindow | null = null;
 const approvedWorkspaces = new Set<string>();
@@ -228,6 +229,20 @@ ipcMain.handle('rolegraph:fs-list', async (evt, workspaceRoot: string) => {
   return listFilesRecursive(realRoot);
 });
 
+ipcMain.handle('rolegraph:sandbox-status', (evt) => {
+  assertTrustedSender(evt);
+  const support = detectSandboxSupport();
+  return {
+    platform: process.platform,
+    sandboxed: support.hasSandboxExec || support.hasBwrap,
+    mode: support.hasSandboxExec
+      ? 'macos-seatbelt'
+      : support.hasBwrap
+        ? 'linux-bwrap'
+        : 'unsandboxed',
+  };
+});
+
 ipcMain.handle('rolegraph:exec-kill', (evt) => {
   assertTrustedSender(evt);
   for (const child of activeChildren) {
@@ -238,15 +253,24 @@ ipcMain.handle('rolegraph:exec-kill', (evt) => {
 
 ipcMain.handle(
   'rolegraph:exec',
-  async (evt, workspaceRoot: string, command: string, timeoutMs: number) => {
+  async (
+    evt,
+    workspaceRoot: string,
+    command: string,
+    timeoutMs: number,
+    options?: { allowNetwork?: boolean }
+  ) => {
     assertTrustedSender(evt);
     const realRoot = assertApprovedWorkspace(workspaceRoot);
     const boundedTimeout = Math.min(Math.max(1000, timeoutMs || 30_000), 120_000);
+    const spawnSpec = buildSandboxedSpawn(command, realRoot, {
+      allowNetwork: Boolean(options?.allowNetwork),
+    });
 
     return new Promise<{ exitCode: number; output: string }>((resolve) => {
-      const child = spawn(command, {
+      const child = spawn(spawnSpec.bin, spawnSpec.args, {
         cwd: realRoot,
-        shell: true,
+        shell: spawnSpec.shell,
         detached: process.platform !== 'win32',
         env: buildScrubbedEnv(realRoot),
       });
@@ -267,6 +291,10 @@ ipcMain.handle(
         }
         mainWindow?.webContents.send('rolegraph:terminal-chunk', chunk);
       };
+
+      sendChunk(
+        `[Sandbox: ${spawnSpec.mode}${spawnSpec.sandboxed ? ` | network=${options?.allowNetwork ? 'on' : 'off'}` : ' (OS sandbox unavailable)'}]\n`
+      );
 
       child.stdout?.on('data', (d: Buffer) => sendChunk(d.toString()));
       child.stderr?.on('data', (d: Buffer) => sendChunk(d.toString()));

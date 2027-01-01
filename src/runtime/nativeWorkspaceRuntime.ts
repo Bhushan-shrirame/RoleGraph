@@ -112,13 +112,17 @@ export class NativeWorkspaceRuntime implements WorkspaceRuntime {
     }
   }
 
-  async runCommand(command: string, timeoutMs: number): Promise<CommandResult> {
+  async runCommand(
+    command: string,
+    timeoutMs: number,
+    options?: { allowNetwork?: boolean }
+  ): Promise<CommandResult> {
     const desktop = getDesktopAPI();
     if (!desktop) {
       return { exitCode: 1, output: 'Native desktop API unavailable.' };
     }
     this.onTerminalChunk?.(`$ ${command}\n`);
-    return desktop.workspace.exec(this.rootPath, command, timeoutMs);
+    return desktop.workspace.exec(this.rootPath, command, timeoutMs, options);
   }
 
   isWebContainerActive(): boolean {

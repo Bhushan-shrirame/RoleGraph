@@ -249,6 +249,7 @@ export class FactoryOrchestrator {
   private pauseRequested = false;
   private rejectionFeedback: Record<string, VerdictIssue[]> = {};
   private approvedCommands = new Set<string>();
+  private approvedCommandNetwork = new Map<string, boolean>();
   private deniedCommands = new Set<string>();
   private lastCommandOutput: Record<string, string> = {};
   private flaggedTestEdits: string[] = [];
@@ -964,12 +965,12 @@ export class FactoryOrchestrator {
 
     if (tc.name === 'terminal' || tc.name === 'test_runner') {
       const cmd = String(tc.arguments.command || (tc.name === 'test_runner' ? 'npm test' : ''));
+      const cmdKey = `${node.id}::${cmd}`;
       if (this.state.mode === 'live' && this.runtime.requiresCommandApproval?.()) {
-        const key = `${node.id}::${cmd}`;
-        if (this.deniedCommands.has(key)) {
+        if (this.deniedCommands.has(cmdKey)) {
           return JSON.stringify({ error: `CEO denied command execution: "${cmd}"` });
         }
-        if (!this.approvedCommands.has(key)) {
+        if (!this.approvedCommands.has(cmdKey)) {
           this.state.status = 'waiting_ceo';
           this.state.nodeStatuses[node.id] = 'Waiting for CEO';
           this.state.pendingInteraction = {
@@ -989,7 +990,8 @@ export class FactoryOrchestrator {
       }
       const res = await this.runtime.runCommand(
         cmd,
-        this.state.factorySnapshot.limits.commandTimeoutMs
+        this.state.factorySnapshot.limits.commandTimeoutMs,
+        { allowNetwork: this.approvedCommandNetwork.get(cmdKey) ?? false }
       );
       this.state.lastCommandExitCode[node.id] = res.exitCode;
       this.lastCommandOutput[node.id] = res.output;
@@ -1171,13 +1173,14 @@ export class FactoryOrchestrator {
     return this.run();
   }
 
-  async resolveCommandApproval(approved: boolean): Promise<RunState> {
+  async resolveCommandApproval(approved: boolean, allowNetwork = false): Promise<RunState> {
     const pending = this.state.pendingInteraction;
     if (!pending || pending.type !== 'command_approval') return this.state;
 
     const key = `${pending.nodeId}::${pending.command}`;
     if (approved) {
       this.approvedCommands.add(key);
+      this.approvedCommandNetwork.set(key, allowNetwork);
       this.log('gate', `CEO approved command for ${pending.nodeName}: "${pending.command}"`, {
         nodeId: pending.nodeId,
         nodeName: pending.nodeName,

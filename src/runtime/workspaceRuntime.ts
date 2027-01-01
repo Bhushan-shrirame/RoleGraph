@@ -12,7 +12,11 @@ export interface WorkspaceRuntime {
   listFiles(): Promise<string[]>;
   getArtifacts(): ArtifactFile[];
   replaceAllFiles(files: ArtifactFile[]): Promise<void>;
-  runCommand(command: string, timeoutMs: number): Promise<CommandResult>;
+  runCommand(
+    command: string,
+    timeoutMs: number,
+    options?: { allowNetwork?: boolean }
+  ): Promise<CommandResult>;
   isWebContainerActive(): boolean;
   isSimulatedRuntime?(): boolean;
   requiresCommandApproval?(): boolean;
@@ -71,7 +75,11 @@ export class VirtualWorkspaceRuntime implements WorkspaceRuntime {
     }
   }
 
-  async runCommand(command: string, _timeoutMs: number): Promise<CommandResult> {
+  async runCommand(
+    command: string,
+    _timeoutMs: number,
+    _options?: { allowNetwork?: boolean }
+  ): Promise<CommandResult> {
     // Simulated command runner for Demo Mode & headless tests
     const cmd = command.trim();
     const hasPackageJson = this.files.has('package.json');
